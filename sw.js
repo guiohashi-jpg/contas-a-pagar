@@ -1,5 +1,5 @@
 // Guarda o app no iPhone para abrir sem internet.
-const CACHE = 'contas-v2';
+const CACHE = 'contas-v3';
 const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'boleto.js', 'vendor/zxing.min.js', 'vendor/jspdf.min.js', 'manifest.webmanifest',
   'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 

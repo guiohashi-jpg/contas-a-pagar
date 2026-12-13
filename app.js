@@ -460,10 +460,11 @@ function telaAjustes() {
     ${!S.cfg.pin && S.bioOk ? '<p class="help">Ligue a senha para poder usar o Face ID.</p>' : ''}
     <div class="lbl">Lembretes</div>
     <div class="list">
-      ${lin('ics', 'calendar', 'var(--red)', 'Lembretes no Calendário do iPhone', 'Avisa 2 dias antes de cada conta')}
+      ${lin('autocal', 'calendar', 'var(--red)', 'Lembrete ao salvar conta', S.cfg.autoCal !== false ? 'Ligado — abre o Calendário, é só tocar em Adicionar' : 'Desligado')}
+      ${lin('ics', 'repeat', '#8e8e93', 'Mandar todas as contas de novo', 'Só se trocou de iPhone ou apagou os lembretes')}
       ${'setAppBadge' in navigator ? lin('badge', 'bell', 'var(--orange)', 'Número no ícone do app', (window.Notification && Notification.permission === 'granted') ? 'Ligado' : 'Mostra quantas contas vencem logo') : ''}
     </div>
-    <p class="help">Como as contas ficam só neste iPhone, o aviso é feito pelo app Calendário. Lance as contas e toque aqui de novo quando quiser atualizar os lembretes.</p>
+    <p class="help">O app Calendário do iPhone avisa 2 dias antes e no dia, mesmo com este app fechado. Contas fixas entram uma vez só e se repetem todo mês. Ao pagar, o lembrete continua no Calendário: é só ignorar.</p>
     <div class="lbl">Organização</div>
     <div class="list">
       ${lin('fixas', 'repeat', 'var(--blue)', 'Contas fixas', nFixas ? plural(nFixas, 'conta se repete', 'contas se repetem') + ' todo mês' : 'Nenhuma ainda')}
@@ -485,7 +486,7 @@ function telaAjustes() {
     </div>
     <div class="lbl">Zona de perigo</div>
     <div class="list"><button class="row plain danger" data-act="apagartudo"><span class="mid"><span class="t">Apagar todos os dados</span></span></button></div>
-    <p class="foot" style="text-align:center;margin-top:24px">Contas a Pagar · versão 1.1<br>${plural(S.bills.length, 'conta guardada', 'contas guardadas')} neste iPhone</p>
+    <p class="foot" style="text-align:center;margin-top:24px">Contas a Pagar · versão 1.2<br>${plural(S.bills.length, 'conta guardada', 'contas guardadas')} neste iPhone</p>
   </div>`;
 }
 
@@ -822,12 +823,12 @@ async function formConta(edit = null, dataInicial = null) {
     if (novasFotos.length) await DB.put('photos', novasFotos.map(id => ({ id, blob: temp[id] })));
     const comum = base(f);
     if (novo) {
-      let lista = [];
+      let lista = [], recNovo = null;
       if (f.parcelado) {
         const grupo = uid();
         lista = f.parcelas.map((p, i) => ({ ...comum, id: uid(), valor: p.valor, venc: p.venc, grupo, parcela: i + 1, parcelas: f.n, pago: null, criado: Date.now() + i }));
       } else if (f.fixa) {
-        const r = { ...comum, id: uid(), dia: parse(f.venc).getDate(), inicio: f.venc.slice(0, 7), gerados: [f.venc.slice(0, 7)], pulados: [], parado: false };
+        const r = recNovo = { ...comum, id: uid(), dia: parse(f.venc).getDate(), inicio: f.venc.slice(0, 7), gerados: [f.venc.slice(0, 7)], pulados: [], parado: false };
         await saveRec(r);
         lista = [{ ...comum, id: uid(), venc: f.venc, rec: r.id, mes: r.inicio, pago: null, criado: Date.now() }];
       } else lista = [{ ...comum, id: uid(), venc: f.venc, pago: null, criado: Date.now() }];
@@ -835,6 +836,7 @@ async function formConta(edit = null, dataInicial = null) {
       if (f.fixa) await gerarFixas();
       sh.close(true);
       toast(f.parcelado ? `${f.n} parcelas lançadas` : f.fixa ? 'Conta fixa criada' : 'Conta lançada');
+      if (S.cfg.autoCal !== false) setTimeout(() => baixarICS(recNovo ? [] : lista, recNovo ? [recNovo] : [], true), 700);
     } else {
       const nova = { ...edit, ...comum, venc: f.venc, exemplo: edit.exemplo };
       const lista = [nova];
@@ -1181,10 +1183,19 @@ async function planilha(lista = S.bills, nome = `contas-${today()}.csv`) {
   const rows = [...lista].sort(sortVenc).map(b => [ddmmyy(b.venc), titulo(b), cat(b.cat).nome, b.local, n(b.valor), b.parcelas > 1 ? `${b.parcela}/${b.parcelas}` : b.rec ? 'fixa' : '', b.nota, b.pago ? 'Paga' : b.venc < today() ? 'Atrasada' : 'A pagar', b.pago ? ddmmyy(b.pago.data) : '', b.pago ? n(b.pago.valor) : '', b.pago?.forma || '', b.codigo, b.obs].map(c).join(';'));
   await entregar(nome, new Blob(['\ufeff' + [head.join(';'), ...rows].join('\r\n')], { type: 'text/csv' }), 'text/csv');
 }
-function baixarICS(lista) {
+// Próxima data de uma conta fixa (hoje ou depois)
+function proximaFixa(r) {
+  const t = today();
+  const ja = S.bills.filter(b => b.rec === r.id && b.venc >= t && !b.pago).map(b => b.venc).sort()[0];
+  if (ja) return ja;
+  let d = addMonths(t.slice(0, 7) + '-01', 0, r.dia);
+  return d >= t ? d : addMonths(t.slice(0, 7) + '-01', 1, r.dia);
+}
+function baixarICS(lista, recs = [], silencioso = false) {
   const t = today();
   lista = lista.filter(b => !b.pago && b.venc >= t);
-  if (!lista.length) return ask('Nada para lembrar', 'Não há contas futuras pendentes. Contas atrasadas aparecem no início do app.');
+  recs = recs.filter(r => !r.parado);
+  if (!lista.length && !recs.length) return silencioso ? null : ask('Nada para lembrar', 'Não há contas futuras pendentes. Contas atrasadas aparecem no início do app.');
   const e = s => String(s).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
   const st = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
   const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Contas a Pagar//PT-BR', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:Contas a Pagar'];
@@ -1195,9 +1206,19 @@ function baixarICS(lista) {
       'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${e('Vence em 2 dias: ' + txt)}`, 'TRIGGER:-PT39H', 'END:VALARM',
       'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${e('Vence hoje: ' + txt)}`, 'TRIGGER:PT9H', 'END:VALARM', 'END:VEVENT');
   }
+  // contas fixas: um evento que se repete todo mês, para sempre
+  for (const r of recs) {
+    const ini = proximaFixa(r), txt = `${titulo(r)} – ${money(r.valor)}`;
+    const regra = r.dia <= 28 ? `FREQ=MONTHLY;BYMONTHDAY=${r.dia}` : `FREQ=MONTHLY;BYMONTHDAY=${r.dia},-1;BYSETPOS=1`;
+    L.push('BEGIN:VEVENT', `UID:fixa-${r.id}@contas-a-pagar`, `DTSTAMP:${st}`, `DTSTART;VALUE=DATE:${ini.replace(/-/g, '')}`, `DTEND;VALUE=DATE:${addDays(ini, 1).replace(/-/g, '')}`,
+      `RRULE:${regra}`, `SUMMARY:${e('Pagar: ' + txt)}`, `DESCRIPTION:${e([cat(r.cat).nome, r.local, 'Conta fixa: todo dia ' + r.dia].join('\n'))}`,
+      'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${e('Vence em 2 dias: ' + txt)}`, 'TRIGGER:-PT39H', 'END:VALARM',
+      'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${e('Vence hoje: ' + txt)}`, 'TRIGGER:PT9H', 'END:VALARM', 'END:VEVENT');
+  }
   L.push('END:VCALENDAR');
   const texto = L.join('\r\n');
-  const msg = lista.length === 1 ? 'Toque em “Adicionar” no Calendário' : `${lista.length} lembretes: toque em “Adicionar todos”`;
+  const n = lista.length + recs.length;
+  const msg = n === 1 ? 'Toque em “Adicionar” para o iPhone te avisar 2 dias antes' : `Toque em “Adicionar todos” para o iPhone te avisar 2 dias antes`;
   // O iPhone abre o Calendário quando recebe um endereço .ics de verdade.
   // O service worker guarda o arquivo e o entrega como se viesse da internet.
   if (navigator.serviceWorker?.controller && window.caches) {
@@ -1222,7 +1243,7 @@ function comoFunciona() {
       <li><span><b>Parcelado ou todo mês?</b><span>Ligue “Parcelado” e o app divide sozinho. Confira as datas e os valores com a nota. Ligue “Conta fixa” para aluguel, luz, funcionários…</span></span></li>
       <li><span><b>Pague com um toque</b><span>Toque no círculo ao lado da conta. Se pagou com juros, mude o valor. Para pagar várias, use “Selecionar” ou “Pagar todas”.</span></span></li>
       <li><span><b>Fique de olho no início</b><span>Vermelho = atrasada. Laranja = vence em até 2 dias. Verde = paga.</span></span></li>
-      <li><span><b>Ative os lembretes</b><span>Em Ajustes › Lembretes no Calendário, o iPhone avisa 2 dias antes.</span></span></li>
+      <li><span><b>Lembretes automáticos</b><span>Ao salvar uma conta, o Calendário do iPhone abre: toque em “Adicionar” e ele avisa 2 dias antes. Contas fixas se repetem todo mês sozinhas.</span></span></li>
       <li><span><b>Entradas e saldo</b><span>Em Relatórios, lance o que entra (pacientes, convênios) e veja quanto sobrou no mês. Lá também sai o PDF para o contador.</span></span></li>
       <li><span><b>Faça backup toda semana</b><span>As contas ficam só neste iPhone. Ajustes › Fazer backup e guarde o arquivo no iCloud Drive.</span></span></li>
     </ol>`,
@@ -1515,7 +1536,8 @@ async function acao(act, ds) {
     case 'backup': fazerBackup(); break;
     case 'restaurar': restaurar(); break;
     case 'csv': planilha(); break;
-    case 'ics': baixarICS(S.bills); break;
+    case 'ics': baixarICS(S.bills.filter(b => !b.rec), S.recs); break;
+    case 'autocal': S.cfg.autoCal = S.cfg.autoCal === false; await saveCfg(); render(); toast(S.cfg.autoCal ? 'Lembrete ao salvar: ligado' : 'Lembrete ao salvar: desligado'); break;
     case 'badge':
       try { const p = await Notification.requestPermission(); if (p === 'granted') { badge(); toast('Número no ícone ligado'); } else toast('Permissão negada. Ative em Ajustes do iPhone › Notificações.'); } catch { toast('Instale o app na Tela de Início para usar isso.'); }
       render(); break;
