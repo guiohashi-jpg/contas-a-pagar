@@ -485,7 +485,7 @@ function telaAjustes() {
     </div>
     <div class="lbl">Zona de perigo</div>
     <div class="list"><button class="row plain danger" data-act="apagartudo"><span class="mid"><span class="t">Apagar todos os dados</span></span></button></div>
-    <p class="foot" style="text-align:center;margin-top:24px">Contas a Pagar · versão 1.0<br>${plural(S.bills.length, 'conta guardada', 'contas guardadas')} neste iPhone</p>
+    <p class="foot" style="text-align:center;margin-top:24px">Contas a Pagar · versão 1.1<br>${plural(S.bills.length, 'conta guardada', 'contas guardadas')} neste iPhone</p>
   </div>`;
 }
 
