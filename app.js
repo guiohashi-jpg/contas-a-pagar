@@ -94,6 +94,12 @@ const P = {
   sheet: 'M4 4h16v16H4zM4 9h16M4 14h16M10 4v16',
   sparkle: 'M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6',
   pin: 'M12 22s7-6.5 7-12a7 7 0 0 0-14 0c0 5.5 7 12 7 12zM12 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
+  face: 'M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3M9 9v1M15 9v1M12 9v4h-1M9 16a4 4 0 0 0 6 0',
+  barcode: 'M3 5v14M6 5v14M9 5v14M13 5v14M16 5v14M18 5v14M21 5v14',
+  paste: 'M9 4h6v3H9zM8 5H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2',
+  textsize: 'M4 7V5h10v2M9 5v14M7 19h4M14 12v-1h7v1M17.5 11v8M16 19h3',
+  pdf: 'M6 2h9l5 5v15H6zM14 2v6h6M9 13h6M9 17h6',
+  arrowIn: 'M12 4v12M7 11l5 5 5-5M5 20h14',
 };
 const ic = (n, s = 22, w = 2) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${P[n] || P.tag}"/></svg>`;
 
@@ -118,6 +124,11 @@ const EXTRA_CORES = ['#ff6482', '#40c8e0', '#a2845e', '#7d7aff', '#66d4cf', '#ff
 const cats = () => [...CATS.slice(0, -1), ...S.cfg.cats, CATS[CATS.length - 1]];
 const cat = id => cats().find(c => c.id === id) || CATS[CATS.length - 1];
 const catIco = (id, cls = '') => { const c = cat(id); return `<span class="ico ${cls}" style="background:${c.cor}">${ic(c.ic, cls === 'sm' ? 17 : 20)}</span>`; };
+const ENT = {
+  particular: { nome: 'Paciente particular', cor: '#30b050', ic: 'people' },
+  convenio: { nome: 'Convênio', cor: '#0a84ff', ic: 'card' },
+  outros: { nome: 'Outra entrada', cor: '#8e8e93', ic: 'arrowIn' },
+};
 const FORMAS = ['Pix', 'Boleto', 'Dinheiro', 'Cartão de débito', 'Cartão de crédito', 'Transferência', 'Débito automático'];
 const titulo = b => b.desc || cat(b.cat).nome;
 
@@ -126,8 +137,8 @@ const DB = {
   p: null,
   open() {
     return this.p ??= new Promise((res, rej) => {
-      const r = indexedDB.open('contas-a-pagar', 1);
-      r.onupgradeneeded = () => ['bills', 'recs', 'photos', 'kv'].forEach(n => r.result.objectStoreNames.contains(n) || r.result.createObjectStore(n, { keyPath: 'id' }));
+      const r = indexedDB.open('contas-a-pagar', 2);
+      r.onupgradeneeded = () => ['bills', 'recs', 'photos', 'kv', 'entradas'].forEach(n => r.result.objectStoreNames.contains(n) || r.result.createObjectStore(n, { keyPath: 'id' }));
       r.onsuccess = () => res(r.result);
       r.onerror = () => rej(r.error);
     });
@@ -148,10 +159,10 @@ const DB = {
 };
 
 const S = {
-  bills: [], recs: [], tab: 'inicio', filtro: '', sel: null,
+  bills: [], recs: [], entradas: [], bioOk: false, tab: 'inicio', filtro: '', sel: null,
   cal: today().slice(0, 7), calDia: today(), rel: today().slice(0, 7),
   q: '', qModo: 'pend', locked: false,
-  cfg: { id: 'cfg', pin: null, cats: [], locais: ['Consultório', 'Casa'], visto: false, backup: null, forma: 'Pix' },
+  cfg: { id: 'cfg', pin: null, bio: null, fonte: 1, cats: [], locais: ['Consultório', 'Casa'], visto: false, backup: null, forma: 'Pix' },
 };
 const saveCfg = () => DB.put('kv', S.cfg);
 async function saveBills(...bs) {
@@ -159,14 +170,17 @@ async function saveBills(...bs) {
   await DB.put('bills', bs);
   for (const b of bs) { const i = S.bills.findIndex(x => x.id === b.id); i < 0 ? S.bills.push(b) : (S.bills[i] = b); }
 }
+const fotosDe = b => [...(b.fotos || []), ...(b.pago?.comp || [])];
+async function saveEnt(e) { await DB.put('entradas', e); const i = S.entradas.findIndex(x => x.id === e.id); i < 0 ? S.entradas.push(e) : (S.entradas[i] = e); }
+async function delEnt(id) { await DB.del('entradas', id); S.entradas = S.entradas.filter(x => x.id !== id); }
 async function delBills(ids) {
   ids = ids.flat();
   const gone = S.bills.filter(b => ids.includes(b.id));
   S.bills = S.bills.filter(b => !ids.includes(b.id));
   await DB.del('bills', ids);
   // apaga fotos que nenhuma outra conta usa
-  const usadas = new Set(S.bills.flatMap(b => b.fotos || []));
-  const orfas = [...new Set(gone.flatMap(b => b.fotos || []))].filter(f => !usadas.has(f));
+  const usadas = new Set(S.bills.flatMap(fotosDe));
+  const orfas = [...new Set(gone.flatMap(fotosDe))].filter(f => !usadas.has(f));
   return { gone, orfas };
 }
 async function saveRec(r) { await DB.put('recs', r); const i = S.recs.findIndex(x => x.id === r.id); i < 0 ? S.recs.push(r) : (S.recs[i] = r); }
@@ -234,6 +248,12 @@ const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platfor
 const standalone = () => navigator.standalone || matchMedia('(display-mode: standalone)').matches;
 
 /* ================= telas ================= */
+function entRow(e) {
+  const t = ENT[e.tipo] || ENT.outros;
+  return `<button class="row" data-act="entrada" data-id="${e.id}"><span class="ico sm" style="background:${t.cor}">${ic(t.ic, 17)}</span>
+    <span class="mid"><span class="t">${esc(e.desc || t.nome)}</span><span class="s">${esc([t.nome, ddmm(e.data), loc().length > 1 ? e.local : ''].filter(Boolean).join(' · '))}</span></span>
+    <span class="r"><span class="v" style="color:var(--green)">+${money(e.valor)}</span><span class="tag ${e.recebido ? 'green' : 'blue'}">${e.recebido ? 'Recebido' : 'A receber'}</span></span></button>`;
+}
 function telaInicio() {
   const t = today(), sab = fimSemana(t), sab2 = addDays(sab, 7), mk = t.slice(0, 7);
   const bs = filtrar(S.bills), abertas = bs.filter(b => !b.pago).sort(sortVenc);
@@ -278,9 +298,9 @@ function telaInicio() {
 
   let avisos = '';
   if (logo.length) avisos += `<div class="note"><span class="ico" style="background:var(--orange)">${ic('bell', 18)}</span><span><b>${plural(logo.length, 'conta vence', 'contas vencem')} em até 2 dias</b><p>${esc(logo.slice(0, 3).map(b => titulo(b)).join(', '))}${logo.length > 3 ? '…' : ''} — ${money(sum(logo))}.</p></span></div>`;
-  const semBackup = S.bills.some(b => !b.exemplo) && (!S.cfg.backup || Date.now() - S.cfg.backup > 30 * 864e5);
-  if (semBackup) avisos += `<div class="note"><span class="ico" style="background:var(--blue)">${ic('down', 18)}</span><span><b>Faça um backup</b><p>${S.cfg.backup ? 'O último backup tem mais de 30 dias.' : 'Você ainda não fez backup.'} Se o iPhone for trocado ou apagado, as contas se perdem.</p><button class="link" data-act="backup">Fazer backup agora</button></span></div>`;
-  if (S.bills.some(b => b.exemplo)) avisos += `<div class="note"><span class="ico" style="background:#8e8e93">${ic('sparkle', 18)}</span><span><b>Você está vendo contas de exemplo</b><p>Explore à vontade. Quando quiser começar de verdade:</p><button class="link" data-act="limparexemplos">Apagar exemplos</button></span></div>`;
+  const semBackup = S.bills.some(b => !b.exemplo) && (!S.cfg.backup || Date.now() - S.cfg.backup > 7 * 864e5);
+  if (semBackup) avisos += `<div class="note"><span class="ico" style="background:var(--blue)">${ic('down', 18)}</span><span><b>Faça um backup</b><p>${S.cfg.backup ? `O último backup foi há ${Math.floor((Date.now() - S.cfg.backup) / 864e5)} dias.` : 'Você ainda não fez backup.'} Se o iPhone for trocado ou apagado, as contas se perdem.</p><button class="link" data-act="backup">Fazer backup agora</button></span></div>`;
+  if (S.bills.some(b => b.exemplo) || S.entradas.some(e => e.exemplo)) avisos += `<div class="note"><span class="ico" style="background:#8e8e93">${ic('sparkle', 18)}</span><span><b>Você está vendo contas de exemplo</b><p>Explore à vontade. Quando quiser começar de verdade:</p><button class="link" data-act="limparexemplos">Apagar exemplos</button></span></div>`;
 
   const sec = (id, nome, l, extra = '') => l.length ? `<h3 id="${id}">${nome} <small>${money(sum(l))}</small></h3>${grupoPorDia(l, sel)}${extra}` : '';
   const pagasRec = bs.filter(b => b.pago).sort((a, b) => b.pago.data.localeCompare(a.pago.data) || b.criado - a.criado).slice(0, 5);
@@ -391,6 +411,10 @@ function telaRelatorios() {
   const tmax = Math.max(...tm, 1);
   const ant = tm[4], var_ = ant ? Math.round((total - ant) / ant * 100) : null;
   const top = catL[0];
+  const ents = (S.filtro ? S.entradas.filter(e => e.local === S.filtro) : S.entradas).filter(e => e.data.startsWith(mk)).sort((a, b) => a.data.localeCompare(b.data));
+  const recebido = ents.filter(e => e.recebido).reduce((a, e) => a + e.valor, 0);
+  const previsto = ents.filter(e => !e.recebido).reduce((a, e) => a + e.valor, 0);
+  const saldo = recebido - pago;
 
   return `<div class="screen">
     <div class="top"></div><h1>Relatórios</h1>
@@ -403,12 +427,23 @@ function telaRelatorios() {
       <div class="stat"><span class="k"><i style="background:var(--red)"></i>Juros e multas</span><span class="n">${money(juros)}</span><span class="c">${juros ? 'pagos por atraso' : 'nenhum, ótimo!'}</span></div>
     </div>
     ${total ? `<div class="insight">${top ? `A maior despesa foi <b>${esc(cat(top[0]).nome)}</b>, com ${money(top[1])} (${Math.round(top[1] / total * 100)}% do mês).` : ''}${var_ !== null ? ` Comparado a ${mesNome(meses[4])}, o total ${var_ > 0 ? `<b style="color:var(--red)">subiu ${var_}%</b>` : var_ < 0 ? `<b style="color:var(--green)">caiu ${-var_}%</b>` : 'ficou igual'}.` : ''}${juros ? ` Pagar em dia teria economizado <b style="color:var(--red)">${money(juros)}</b>.` : ''}</div>` : ''}
+    <h3>Entradas e saldo <button class="link" data-act="novaentrada" style="font-size:15px;min-height:32px">${ic('plus', 16, 2.5)} Nova entrada</button></h3>
+    <div class="stats" style="margin-top:0">
+      <div class="stat"><span class="k"><i style="background:var(--green)"></i>Entrou no mês</span><span class="n">${money(recebido)}</span><span class="c">${previsto ? `+ ${money(previsto)} a receber` : plural(ents.filter(e => e.recebido).length, 'entrada', 'entradas')}</span></div>
+      <div class="stat"><span class="k"><i style="background:${saldo >= 0 ? 'var(--green)' : 'var(--red)'}"></i>Saldo (entrou − pagou)</span><span class="n" style="color:${saldo >= 0 ? 'var(--green)' : 'var(--red)'}">${saldo < 0 ? '−' : ''}${money(Math.abs(saldo))}</span><span class="c">${saldo >= 0 ? 'sobrou no mês' : 'faltou no mês'}</span></div>
+    </div>
+    ${ents.length ? `<div class="list" style="margin-top:10px">${ents.map(entRow).join('')}</div>` : `<p class="foot">Registre o que entra (pacientes, convênios) para ver quanto sobra no mês.</p>`}
     <h3>Por categoria</h3>
     ${catL.length ? `<div class="list bars">${catL.map(([c, v]) => `<div class="b"><span class="bn">${catIco(c, 'sm')} ${esc(cat(c).nome)}</span><span class="bv">${money(v)}</span><span class="bt"><i style="width:${v / max * 100}%;background:${cat(c).cor}"></i></span></div>`).join('')}</div>` : '<p class="foot">Nenhuma conta neste mês.</p>'}
     ${loc().length > 1 && !S.filtro && total ? `<h3>Por local</h3><div class="list bars">${loc().map(l => `<div class="b"><span class="bn">${ic(l === 'Casa' ? 'home' : 'tooth', 18)} ${esc(l)}</span><span class="bv">${money(porLoc[l] || 0)}</span><span class="bt"><i style="width:${(porLoc[l] || 0) / total * 100}%;background:var(--blue)"></i></span></div>`).join('')}</div>` : ''}
     <h3>Últimos 6 meses</h3>
     <div class="cols" role="img" aria-label="Total por mês nos últimos 6 meses">${meses.map((m, i) => `<div class="${i === 5 ? 'cur' : ''}"><em>${tm[i] ? NUM.format(tm[i] / 100).replace(/,\d+$/, '') : ''}</em><i style="height:${tm[i] / tmax * 100}%"></i><small>${mesNome(m).slice(0, 3)}</small></div>`).join('')}</div>
     <p class="foot">Valores pelo mês de vencimento. Contas pagas contam pelo valor que foi pago.</p>
+    <h3>Para o contador</h3>
+    <div class="list">
+      <button class="row" data-act="pdf"><span class="ico sm" style="background:var(--red)">${ic('pdf', 17)}</span><span class="mid"><span class="t">Relatório do mês em PDF</span><span class="s">Resumo, categorias, contas e entradas</span></span><span class="chev">${ic('chevR', 18)}</span></button>
+      <button class="row" data-act="csvmes"><span class="ico sm" style="background:var(--green)">${ic('sheet', 17)}</span><span class="mid"><span class="t">Planilha do mês</span><span class="s">Abre no Excel ou no Numbers</span></span><span class="chev">${ic('chevR', 18)}</span></button>
+    </div>
   </div>`;
 }
 
@@ -417,8 +452,12 @@ function telaAjustes() {
   const lin = (act, icn, cor, t, s = '', right = '') => `<button class="row" data-act="${act}"><span class="ico sm" style="background:${cor}">${ic(icn, 17)}</span><span class="mid"><span class="t">${t}</span>${s ? `<span class="s">${s}</span>` : ''}</span>${right}<span class="chev">${ic('chevR', 18)}</span></button>`;
   return `<div class="screen">
     <div class="top"></div><h1>Ajustes</h1>
+    <div class="lbl">Tamanho da letra</div>
+    <div class="seg" role="radiogroup" aria-label="Tamanho da letra">${[[1, 'Normal'], [1.15, 'Grande'], [1.3, 'Maior']].map(([v, n]) => `<button role="radio" aria-checked="${(S.cfg.fonte || 1) === v}" class="${(S.cfg.fonte || 1) === v ? 'on' : ''}" data-act="fonte" data-v="${v}" style="font-size:${15 * v}px">${n}</button>`).join('')}</div>
     <div class="lbl">Segurança</div>
-    <div class="list">${lin('pin', 'lock', '#8e8e93', S.cfg.pin ? 'Senha ligada' : 'Senha para abrir', S.cfg.pin ? 'Toque para mudar ou desligar' : 'Pede 4 números ao abrir o app')}</div>
+    <div class="list">${lin('pin', 'lock', '#8e8e93', S.cfg.pin ? 'Senha ligada' : 'Senha para abrir', S.cfg.pin ? 'Toque para mudar ou desligar' : 'Pede 4 números ao abrir o app')}
+      ${S.cfg.pin && S.bioOk ? lin('bio', 'face', 'var(--green)', 'Face ID', S.cfg.bio ? 'Ligado — abre o app olhando para o iPhone' : 'Desligado — toque para ligar') : ''}</div>
+    ${!S.cfg.pin && S.bioOk ? '<p class="help">Ligue a senha para poder usar o Face ID.</p>' : ''}
     <div class="lbl">Lembretes</div>
     <div class="list">
       ${lin('ics', 'calendar', 'var(--red)', 'Lembretes no Calendário do iPhone', 'Avisa 2 dias antes de cada conta')}
@@ -449,6 +488,9 @@ function telaAjustes() {
     <p class="foot" style="text-align:center;margin-top:24px">Contas a Pagar · versão 1.0<br>${plural(S.bills.length, 'conta guardada', 'contas guardadas')} neste iPhone</p>
   </div>`;
 }
+
+/* ================= tamanho da letra ================= */
+function aplicarFonte() { document.documentElement.style.setProperty('--fs', S.cfg.fonte || 1); }
 
 /* ================= render ================= */
 const TABS = [['inicio', 'Início', 'list'], ['calendario', 'Calendário', 'calendar'], ['buscar', 'Buscar', 'search'], ['relatorios', 'Relatórios', 'chart'], ['ajustes', 'Ajustes', 'sliders']];
@@ -563,6 +605,41 @@ async function fotosHTML(ids, editavel, temp) {
     ${editavel ? `<label class="add">${ic('camera', 26)}Adicionar foto<input type="file" accept="image/*" multiple data-addfoto></label>` : ''}</div>`;
 }
 
+/* ================= leitura de código de barras / QR em foto ================= */
+const carregado = {};
+const carregar = src => carregado[src] ??= new Promise((res, rej) => { const el = document.createElement('script'); el.src = src; el.onload = res; el.onerror = () => { delete carregado[src]; rej(new Error('sem internet')); }; document.head.appendChild(el); });
+async function lerCodigoDaFoto(file) {
+  await carregar('vendor/zxing.min.js');
+  const Z = window.ZXing;
+  const hints = new Map([[Z.DecodeHintType.TRY_HARDER, true]]);
+  const leitores = [new Z.ITFReader(), new Z.QRCodeReader()]; // código de barras do boleto e QR Code do Pix
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    const c = document.createElement('canvas'), ctx = c.getContext('2d', { willReadFrequently: true });
+    for (const lado of [1400, 2200, 900]) {
+      for (const giro of [0, 90]) {
+        const k = Math.min(1, lado / Math.max(img.naturalWidth, img.naturalHeight));
+        const w = Math.round(img.naturalWidth * k), h = Math.round(img.naturalHeight * k);
+        c.width = giro ? h : w; c.height = giro ? w : h;
+        ctx.save();
+        if (giro) { ctx.translate(h, 0); ctx.rotate(Math.PI / 2); }
+        ctx.drawImage(img, 0, 0, w, h);
+        ctx.restore();
+        for (const leitor of leitores) {
+          try {
+            const bmp = new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(c))); // nova a cada leitor
+            const t = leitor.decode(bmp, hints).getText();
+            if (t && (t.replace(/\D/g, '').length === 44 || /^000201/.test(t))) return t;
+          } catch { /* tenta o próximo */ }
+          leitor.reset?.();
+        }
+      }
+    }
+    return null;
+  } finally { URL.revokeObjectURL(url); }
+}
+
 /* ================= formulário de conta ================= */
 const centsFromDigits = s => Number((s || '').replace(/\D/g, '').slice(0, 11) || 0);
 const fmtInput = c => c ? NUM.format(c / 100) : '';
@@ -598,6 +675,11 @@ async function formConta(edit = null, dataInicial = null) {
   const optsInt = [['mes', 'Todo mês (mesmo dia)'], ['30', 'A cada 30 dias'], ['28', 'A cada 28 dias'], ['15', 'A cada 15 dias'], ['14', 'A cada 14 dias'], ['10', 'A cada 10 dias'], ['7', 'A cada 7 dias']];
   B.innerHTML = `
     <div class="money"><label for="f-valor" id="f-vlbl">Valor</label><div class="in"><span>R$</span><input id="f-valor" inputmode="numeric" placeholder="0,00" value="${fmtInput(f.valor)}" autocomplete="off"></div></div>
+    <div class="scan">
+      <label class="btn gray">${ic('camera', 20)} Foto do boleto<input type="file" accept="image/*" data-scan></label>
+      <button class="btn gray" type="button" id="f-colar">${ic('paste', 20)} Colar código</button>
+    </div>
+    <p class="help" id="f-scanmsg">Tire foto do código de barras ou do QR Code do Pix: o app preenche valor e vencimento sozinho.</p>
     <div class="lbl">O que é?</div>
     <div class="cats" id="f-cats">${cats().map(c => `<button type="button" class="cat ${f.cat === c.id ? 'on' : ''}" data-cat="${c.id}" aria-pressed="${f.cat === c.id}">${catIco(c.id, 'sm')}${esc(c.nome)}</button>`).join('')}</div>
     <div class="lbl">Quando vence</div>
@@ -651,6 +733,46 @@ async function formConta(edit = null, dataInicial = null) {
     desenharFotos();
   };
   desenharFotos();
+
+  /* ---- preencher pelo código do boleto / Pix ---- */
+  const msgScan = (txt, cls = '') => { const m = $('#f-scanmsg', B); m.className = 'help ' + cls; m.innerHTML = txt; };
+  const escolherCat = id => { f.cat = id; $$('.cat', B).forEach(x => { const on = x.dataset.cat === id; x.classList.toggle('on', on); x.setAttribute('aria-pressed', on); }); };
+  function aplicarCodigo(texto, silencioso) {
+    const r = Boleto.ler(texto, today());
+    if (!r) { if (!silencioso) msgScan('Não reconheci esse código. Ele deve ter 47 ou 48 números (boleto) ou começar com 000201 (Pix).', 'warn'); return false; }
+    if (r.tipo === 'incompleto') { msgScan('Parece que falta um pedaço do código. Confira os números.', 'warn'); return false; }
+    if (!r.ok && r.tipo !== 'pix') { msgScan('Os números do código não conferem — algum dígito pode estar errado. Confira antes de pagar.', 'warn'); return false; }
+    const feito = [];
+    if (r.valor) { f.valor = r.valor; vIn.value = fmtInput(r.valor); feito.push(`valor ${money(r.valor)}`); }
+    if (r.venc) { f.venc = r.venc; $('#f-venc', B).value = r.venc; feito.push(`vencimento ${ddmm(r.venc)}`); }
+    const sug = { 'Energia e gás': 'energia', Saneamento: 'agua', 'Telecomunicações': 'internet', Prefeitura: 'impostos', 'Órgão público': 'impostos', 'Multa de trânsito': 'impostos' }[r.segmento];
+    if (!f.cat && sug) { escolherCat(sug); feito.push(`categoria ${cat(sug).nome}`); }
+    const d = $('#f-desc', B);
+    if (r.tipo === 'pix' && r.nome && !d.value) { d.value = r.nome.toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase()); feito.push('descrição'); }
+    $('#f-cod', B).value = r.tipo === 'pix' ? texto.trim() : Boleto.formatarLinha(r.linha);
+    msgScan(`<span style="color:var(--green);font-weight:600">${feito.length ? 'Preenchido: ' + esc(feito.join(', ')) + '.' : 'Código guardado.'}</span> ${r.valor ? (r.tipo === 'pix' ? 'Confira com a cobrança.' : 'Confira com o boleto.') : 'Este código não traz o valor: digite acima.'}`);
+    prev();
+    return true;
+  }
+  $('#f-cod', B).addEventListener('input', e => { if (e.target.value.replace(/\D/g, '').length >= 44 || /^000201/.test(e.target.value.trim())) aplicarCodigo(e.target.value, true); });
+  $('#f-colar', B).onclick = async () => {
+    try {
+      const t = await navigator.clipboard.readText();
+      if (t && aplicarCodigo(t)) return;
+      if (!t) throw 0;
+    } catch { $('#f-cod', B).focus(); msgScan('Segure o dedo no campo “Código de barras ou Pix” lá embaixo e toque em Colar.'); }
+  };
+  $('[data-scan]', B).onchange = async e => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    msgScan('Lendo o código da foto…');
+    const blob = await comprimir(file);
+    const id = uid(); temp[id] = blob; f.fotos.push(id); desenharFotos();
+    const txt = await lerCodigoDaFoto(file).catch(() => null);
+    if (txt && aplicarCodigo(txt)) { toast('Código lido! Foto guardada na conta.'); return; }
+    msgScan('Não consegui ler o código nesta foto (a foto ficou guardada na conta). Tente mais perto, com o código de barras inteiro e boa luz — ou digite a linha digitável lá embaixo.', 'warn');
+  };
 
   function prev() {
     if (!novo) return;
@@ -729,7 +851,7 @@ async function formConta(edit = null, dataInicial = null) {
   }
 }
 async function limparFotosOrfas(ids) {
-  const usadas = new Set(S.bills.flatMap(b => b.fotos || []));
+  const usadas = new Set(S.bills.flatMap(fotosDe));
   const orfas = ids.filter(id => !usadas.has(id));
   if (orfas.length) await DB.del('photos', orfas);
 }
@@ -763,7 +885,8 @@ async function detalhe(id) {
         ${kv('Pago em', esc(ddmmyy(b.pago.data)))}${kv('Valor pago', money(b.pago.valor))}${kv('Forma', esc(b.pago.forma))}
         ${juros > 0 ? kv('Juros/multa', `<span style="color:var(--red)">${money(juros)}</span>`) : juros < 0 ? kv('Desconto', `<span style="color:var(--green)">${money(-juros)}</span>`) : ''}</div>` : ''}
       ${b.codigo ? `<div class="lbl">Código de barras ou Pix</div><div class="code"><p>${esc(b.codigo)}</p><button class="link b" data-d="copiar">${ic('copy', 18)} Copiar código</button></div>` : ''}
-      <div class="lbl">Fotos ${b.fotos?.length ? `(${b.fotos.length})` : ''}</div>
+      ${b.pago ? `<div class="lbl">Comprovante de pagamento</div><div id="d-comp">${await fotosHTML(b.pago.comp || [], true)}</div>` : ''}
+      <div class="lbl">Fotos do boleto ${b.fotos?.length ? `(${b.fotos.length})` : ''}</div>
       <div id="d-fotos">${await fotosHTML(b.fotos || [], true)}</div>
       ${b.obs ? `<div class="lbl">Observação</div><div class="code"><p style="font-family:inherit">${esc(b.obs).replace(/\n/g, '<br>')}</p></div>` : ''}
       ${irmas.length ? `<div class="lbl">Outras parcelas</div><div class="list">${irmas.map(x => rowHTML(x, { showDate: true })).join('')}</div>` : ''}
@@ -776,7 +899,8 @@ async function detalhe(id) {
     const foto = e.target.closest('[data-foto]'), rm = e.target.closest('[data-rmfoto]'), row = e.target.closest('[data-act]');
     if (rm) {
       if (!(await ask('Remover foto?', '', [{ t: 'Cancelar', v: false }, { t: 'Remover', v: true, c: 'danger' }]))) return;
-      b.fotos = b.fotos.filter(x => x !== rm.dataset.rmfoto);
+      if (rm.closest('#d-comp')) b.pago.comp = b.pago.comp.filter(x => x !== rm.dataset.rmfoto);
+      else b.fotos = b.fotos.filter(x => x !== rm.dataset.rmfoto);
       await saveBills(b); await limparFotosOrfas([rm.dataset.rmfoto]); sh.refresh(); render(); return;
     }
     if (foto) return verFoto(foto.dataset.foto);
@@ -792,7 +916,8 @@ async function detalhe(id) {
     const b = S.bills.find(x => x.id === id), novas = [];
     for (const file of e.target.files) novas.push({ id: uid(), blob: await comprimir(file) });
     await DB.put('photos', novas);
-    b.fotos = [...(b.fotos || []), ...novas.map(n => n.id)];
+    if (e.target.closest('#d-comp')) b.pago.comp = [...(b.pago.comp || []), ...novas.map(n => n.id)];
+    else b.fotos = [...(b.fotos || []), ...novas.map(n => n.id)];
     await saveBills(b); sh.refresh(); render(); toast(novas.length > 1 ? 'Fotos adicionadas' : 'Foto adicionada');
   };
   await sh.refresh();
@@ -825,12 +950,122 @@ async function excluir(b) {
   setTimeout(() => { if (!desfeito && orfas.length) DB.del('photos', orfas); }, 6500);
 }
 
+/* ================= entradas (contas a receber) ================= */
+function formEntrada(ed = null) {
+  const e = ed ? { ...ed } : { id: uid(), valor: 0, data: today(), tipo: 'particular', desc: '', local: S.filtro || loc()[0], recebido: true, criado: Date.now() };
+  const sh = sheet({ title: ed ? 'Editar entrada' : 'Nova entrada', right: 'Salvar', onRight: () => ok(), body: `
+    <div class="money"><label for="e-valor">Valor que entra</label><div class="in"><span>R$</span><input id="e-valor" inputmode="numeric" placeholder="0,00" value="${fmtInput(e.valor)}"></div></div>
+    <div class="lbl">De onde vem</div>
+    <div class="chips" id="e-tipo">${Object.entries(ENT).map(([k, t]) => `<button type="button" class="chip ${e.tipo === k ? 'on' : ''}" data-t="${k}">${t.nome}</button>`).join('')}</div>
+    <div class="lbl">Detalhes</div>
+    <div class="list">
+      <div class="field"><label for="e-desc">Descrição</label><input id="e-desc" value="${esc(e.desc)}" placeholder="Ex.: Maria – limpeza, Unimed"></div>
+      <div class="field"><label for="e-data">Data</label><input id="e-data" type="date" value="${e.data}"></div>
+      ${loc().length > 1 ? `<div class="field"><label for="e-loc">Onde</label><select id="e-loc">${loc().map(l => `<option ${l === e.local ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>` : ''}
+      <div class="field"><label for="e-rec" style="flex:1">Já recebi</label><span class="toggle"><input id="e-rec" type="checkbox" role="switch" ${e.recebido ? 'checked' : ''}><i></i></span></div>
+    </div>
+    <p class="help">Desligue “Já recebi” para lançar um valor que ainda vai entrar (ex.: repasse do convênio).</p>
+    <button class="btn" id="e-ok">${ic('check', 20, 2.5)} Salvar entrada</button>
+    ${ed ? `<button class="btn red" id="e-del">${ic('trash', 20)} Excluir entrada</button>` : ''}` });
+  const B = sh.b;
+  moneyInput($('#e-valor', B), c => e.valor = c);
+  $('#e-tipo', B).onclick = ev => { const b = ev.target.closest('[data-t]'); if (!b) return; e.tipo = b.dataset.t; $$('.chip', B).forEach(x => x.classList.toggle('on', x === b)); };
+  $('#e-ok', B).onclick = () => ok();
+  $('#e-del', B)?.addEventListener('click', async () => {
+    if (!(await ask('Excluir entrada?', '', [{ t: 'Cancelar', v: false }, { t: 'Excluir', v: true, c: 'danger' }]))) return;
+    await delEnt(e.id); sh.close(true); render(); toast('Entrada excluída', async () => { await saveEnt(ed); render(); });
+  });
+  async function ok() {
+    if (!e.valor) return toast('Digite o valor.');
+    e.desc = $('#e-desc', B).value.trim(); e.data = $('#e-data', B).value || today();
+    e.local = $('#e-loc', B)?.value || e.local; e.recebido = $('#e-rec', B).checked;
+    await saveEnt(e); sh.close(true);
+    if (!e.data.startsWith(S.rel)) S.rel = e.data.slice(0, 7);
+    render(); toast(ed ? 'Entrada salva' : 'Entrada lançada');
+  }
+}
+
+/* ================= relatório em PDF ================= */
+async function relatorioPDF() {
+  toast('Montando o relatório…');
+  try { await carregar('vendor/jspdf.min.js'); } catch { return ask('Sem internet', 'Abra o app uma vez com internet para baixar o gerador de PDF.'); }
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const mk = S.rel, t = today();
+  const bs = filtrar(S.bills).filter(b => b.venc.startsWith(mk)).sort(sortVenc);
+  const ents = (S.filtro ? S.entradas.filter(e => e.local === S.filtro) : S.entradas).filter(e => e.data.startsWith(mk)).sort((a, b) => a.data.localeCompare(b.data));
+  const pagasNoMes = filtrar(S.bills).filter(b => b.pago && b.pago.data.startsWith(mk));
+  const pago = pagasNoMes.reduce((a, b) => a + b.pago.valor, 0);
+  const juros = pagasNoMes.reduce((a, b) => a + Math.max(0, b.pago.valor - b.valor), 0);
+  const falta = sum(bs.filter(b => !b.pago)), atras = sum(bs.filter(b => !b.pago && b.venc < t));
+  const total = bs.reduce((a, b) => a + (b.pago ? b.pago.valor : b.valor), 0);
+  const rec = ents.filter(e => e.recebido).reduce((a, e) => a + e.valor, 0);
+  const M = 14, W = 210 - 2 * M;
+  let y = 18;
+  const nova = () => { doc.addPage(); y = 16; };
+  const precisa = h => { if (y + h > 284) nova(); };
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(18);
+  doc.text(`Relatório de contas — ${mesAno(mk)}`, M, y); y += 7;
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(110);
+  doc.text(`${S.filtro || loc().join(' e ')} · gerado em ${ddmmyy(t)}`, M, y); y += 9;
+  doc.setTextColor(0);
+  const cards = [['Total do mês', money(total)], ['Pago no mês', money(pago)], ['Falta pagar', money(falta)], ['Em atraso', money(atras)], ['Juros e multas', money(juros)], ['Entradas recebidas', money(rec)], ['Saldo (entrou - pagou)', (rec - pago < 0 ? '- ' : '') + money(Math.abs(rec - pago))]];
+  const cw = W / 2;
+  cards.forEach((c, i) => {
+    const x = M + (i % 2) * cw;
+    if (i % 2 === 0 && i) y += 12;
+    doc.setFillColor(242, 242, 247); doc.roundedRect(x, y, cw - 3, 10, 2, 2, 'F');
+    doc.setFontSize(9); doc.setTextColor(110); doc.text(c[0], x + 3, y + 4.2);
+    doc.setFontSize(11); doc.setTextColor(0); doc.setFont('helvetica', 'bold'); doc.text(c[1], x + cw - 6, y + 7.4, { align: 'right' }); doc.setFont('helvetica', 'normal');
+  });
+  y += 18;
+  function tabela(titulo, cols, linhas, totalTxt) {
+    precisa(20);
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.text(titulo, M, y); y += 6;
+    const cab = () => {
+      doc.setFillColor(230, 230, 235); doc.rect(M, y - 4, W, 6, 'F');
+      doc.setFontSize(8.5); doc.setFont('helvetica', 'bold');
+      let x = M + 1.5;
+      cols.forEach(c => { doc.text(c.t, c.r ? x + c.w - 3 : x, y, c.r ? { align: 'right' } : undefined); x += c.w; });
+      doc.setFont('helvetica', 'normal'); y += 5.5;
+    };
+    cab();
+    if (!linhas.length) { doc.setFontSize(9); doc.setTextColor(110); doc.text('Nada neste mês.', M + 1.5, y); doc.setTextColor(0); y += 8; return; }
+    linhas.forEach((l, i) => {
+      if (y > 282) { nova(); cab(); }
+      if (i % 2) { doc.setFillColor(248, 248, 250); doc.rect(M, y - 4, W, 5.5, 'F'); }
+      doc.setFontSize(8.5);
+      let x = M + 1.5;
+      cols.forEach((c, j) => {
+        const txt = doc.splitTextToSize(String(l[j] ?? ''), c.w - 2.5)[0] || '';
+        doc.text(txt, c.r ? x + c.w - 3 : x, y, c.r ? { align: 'right' } : undefined);
+        x += c.w;
+      });
+      y += 5.5;
+    });
+    if (totalTxt) { doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.text(totalTxt, M + W - 1.5, y + 1, { align: 'right' }); doc.setFont('helvetica', 'normal'); y += 6; }
+    y += 5;
+  }
+  const porCat = {};
+  bs.forEach(b => porCat[b.cat] = (porCat[b.cat] || 0) + (b.pago ? b.pago.valor : b.valor));
+  tabela('Por categoria', [{ t: 'Categoria', w: 120 }, { t: '% do mês', w: 30, r: 1 }, { t: 'Valor', w: W - 150, r: 1 }],
+    Object.entries(porCat).sort((a, b) => b[1] - a[1]).map(([c, v]) => [cat(c).nome, Math.round(v / (total || 1) * 100) + '%', money(v)]), `Total: ${money(total)}`);
+  tabela('Contas do mês', [{ t: 'Venc.', w: 12 }, { t: 'Descrição', w: 42 }, { t: 'Categoria', w: 30 }, { t: 'Valor', w: 22, r: 1 }, { t: 'Situação', w: 17 }, { t: 'Pago em', w: 14 }, { t: 'Valor pago', w: 22, r: 1 }, { t: 'Forma', w: W - 159 }],
+    bs.map(b => [ddmm(b.venc), titulo(b) + (b.parcelas > 1 ? ` (${b.parcela}/${b.parcelas})` : ''), cat(b.cat).nome, money(b.valor), b.pago ? 'Paga' : b.venc < t ? 'Atrasada' : 'A pagar', b.pago ? ddmm(b.pago.data) : '', b.pago ? money(b.pago.valor) : '', b.pago?.forma || '']));
+  tabela('Entradas do mês', [{ t: 'Data', w: 16 }, { t: 'Descrição', w: 70 }, { t: 'Tipo', w: 40 }, { t: 'Situação', w: 26 }, { t: 'Valor', w: W - 152, r: 1 }],
+    ents.map(e => [ddmm(e.data), e.desc || '', (ENT[e.tipo] || ENT.outros).nome, e.recebido ? 'Recebido' : 'A receber', money(e.valor)]), `Recebido: ${money(rec)}`);
+  const n = doc.getNumberOfPages();
+  for (let i = 1; i <= n; i++) { doc.setPage(i); doc.setFontSize(8); doc.setTextColor(140); doc.text(`Contas a Pagar · página ${i} de ${n}`, 105, 292, { align: 'center' }); }
+  await entregar(`relatorio-${mk}.pdf`, doc.output('blob'), 'application/pdf');
+}
+
 /* ================= pagar ================= */
 function pagar(lista) {
   lista = lista.filter(b => b && !b.pago);
   if (!lista.length) return;
   const um = lista.length === 1, b0 = lista[0];
-  const p = { data: today(), valor: b0.valor, forma: S.cfg.forma || 'Pix' };
+  const p = { data: today(), valor: b0.valor, forma: S.cfg.forma || 'Pix', comp: [] };
+  const temp = {};
   const sh = sheet({
     title: um ? 'Pagar conta' : `Pagar ${lista.length} contas`, right: 'Confirmar', onRight: () => ok(), short: true,
     body: `
@@ -844,6 +1079,9 @@ function pagar(lista) {
       ${um ? `<p class="help" id="p-help">Pagou com juros, multa ou desconto? Mude o valor pago.</p>` : `<p class="help">Cada conta fica com o seu valor original. Se alguma teve juros, pague essa separadamente.</p>`}
       <div class="lbl">Como pagou</div>
       <div class="chips" id="p-forma">${FORMAS.map(fm => `<button type="button" class="chip ${fm === p.forma ? 'on' : ''}" data-f="${fm}">${fm}</button>`).join('')}</div>
+      <div class="lbl">Comprovante (opcional)</div>
+      <div id="p-fotos"></div>
+      <p class="help">Foto ou print do comprovante do Pix/banco. Ajuda se cobrarem de novo.</p>
       <button class="btn green" type="button" id="p-ok">${ic('check', 22, 2.5)} Confirmar pagamento</button>`,
   });
   const B = sh.b;
@@ -853,12 +1091,24 @@ function pagar(lista) {
     const d = c - b0.valor;
     $('#p-help', B).innerHTML = d > 0 ? `<span style="color:var(--red)">Juros/multa de ${money(d)}.</span>` : d < 0 ? `<span style="color:var(--green)">Desconto de ${money(-d)}.</span>` : 'Pagou com juros, multa ou desconto? Mude o valor pago.';
   });
+  const fotosP = async () => { $('#p-fotos', B).innerHTML = await fotosHTML(p.comp, true, temp); };
+  fotosP();
+  $('#p-fotos', B).onclick = e => {
+    const v = e.target.closest('[data-foto]'), r = e.target.closest('[data-rmfoto]');
+    if (r) { p.comp = p.comp.filter(x => x !== r.dataset.rmfoto); fotosP(); } else if (v) verFoto(v.dataset.foto, temp);
+  };
+  $('#p-fotos', B).onchange = async e => {
+    if (!e.target.matches('[data-addfoto]')) return;
+    for (const file of e.target.files) { const id = uid(); temp[id] = await comprimir(file); p.comp.push(id); }
+    fotosP();
+  };
   $('#p-forma', B).onclick = e => { const b = e.target.closest('[data-f]'); if (!b) return; p.forma = b.dataset.f; $$('.chip', B).forEach(x => x.classList.toggle('on', x === b)); };
   $('#p-ok', B).onclick = () => ok();
   async function ok() {
     if (um && !p.valor) { toast('Digite o valor pago.'); return; }
     const antes = lista.map(b => ({ ...b }));
-    lista.forEach(b => b.pago = { data: p.data, valor: um ? p.valor : b.valor, forma: p.forma });
+    if (p.comp.length) await DB.put('photos', p.comp.map(id => ({ id, blob: temp[id] })));
+    lista.forEach(b => b.pago = { data: p.data, valor: um ? p.valor : b.valor, forma: p.forma, comp: [...p.comp] });
     await saveBills(lista);
     S.cfg.forma = p.forma; saveCfg();
     S.sel = null;
@@ -890,7 +1140,7 @@ async function fazerBackup() {
   const fotos = await DB.all('photos');
   const dados = {
     app: 'contas-a-pagar', versao: 1, criado: new Date().toISOString(),
-    bills: S.bills, recs: S.recs, cfg: { ...S.cfg, pin: null },
+    bills: S.bills, recs: S.recs, entradas: S.entradas, cfg: { ...S.cfg, pin: null, bio: null },
     fotos: await Promise.all(fotos.map(async f => ({ id: f.id, data: await blobToData(f.blob) }))),
   };
   const nome = `contas-backup-${today()}.json`;
@@ -909,26 +1159,27 @@ function restaurar() {
     if (d.app !== 'contas-a-pagar' || !Array.isArray(d.bills)) return ask('Arquivo inválido', 'Esse arquivo não é um backup do Contas a Pagar.');
     const ok = await ask('Restaurar backup?', `O backup de ${esc(ddmmyy(d.criado.slice(0, 10)))} tem ${plural(d.bills.length, 'conta', 'contas')}. As contas atuais deste iPhone serão <b>substituídas</b>.`, [{ t: 'Cancelar', v: false }, { t: 'Restaurar', v: true, c: 'danger' }]);
     if (!ok) return;
-    await Promise.all(['bills', 'recs', 'photos'].map(DB.clear));
+    await Promise.all(['bills', 'recs', 'photos', 'entradas'].map(DB.clear));
     const fotos = await Promise.all((d.fotos || []).map(async f => ({ id: f.id, blob: await dataToBlob(f.data) })));
     if (fotos.length) await DB.put('photos', fotos);
     if (d.bills.length) await DB.put('bills', d.bills);
     if (d.recs?.length) await DB.put('recs', d.recs);
-    S.cfg = { ...S.cfg, ...d.cfg, id: 'cfg', pin: S.cfg.pin, visto: true };
+    if (d.entradas?.length) await DB.put('entradas', d.entradas);
+    S.cfg = { ...S.cfg, ...d.cfg, id: 'cfg', pin: S.cfg.pin, bio: S.cfg.bio, visto: true };
     await saveCfg();
     fotoURLs.clear();
-    S.bills = d.bills; S.recs = d.recs || [];
+    S.bills = d.bills; S.recs = d.recs || []; S.entradas = d.entradas || [];
     await gerarFixas();
     render(); toast(`Backup restaurado: ${plural(d.bills.length, 'conta', 'contas')}`);
   };
   inp.click();
 }
-async function planilha() {
+async function planilha(lista = S.bills, nome = `contas-${today()}.csv`) {
   const c = v => { v = String(v ?? ''); return /[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
   const n = v => v == null ? '' : NUM.format(v / 100);
   const head = ['Vencimento', 'Descrição', 'Categoria', 'Local', 'Valor', 'Parcela', 'Nº nota/boleto', 'Situação', 'Pago em', 'Valor pago', 'Forma', 'Código', 'Observação'];
-  const rows = [...S.bills].sort(sortVenc).map(b => [ddmmyy(b.venc), titulo(b), cat(b.cat).nome, b.local, n(b.valor), b.parcelas > 1 ? `${b.parcela}/${b.parcelas}` : b.rec ? 'fixa' : '', b.nota, b.pago ? 'Paga' : b.venc < today() ? 'Atrasada' : 'A pagar', b.pago ? ddmmyy(b.pago.data) : '', b.pago ? n(b.pago.valor) : '', b.pago?.forma || '', b.codigo, b.obs].map(c).join(';'));
-  await entregar(`contas-${today()}.csv`, new Blob(['\ufeff' + [head.join(';'), ...rows].join('\r\n')], { type: 'text/csv' }), 'text/csv');
+  const rows = [...lista].sort(sortVenc).map(b => [ddmmyy(b.venc), titulo(b), cat(b.cat).nome, b.local, n(b.valor), b.parcelas > 1 ? `${b.parcela}/${b.parcelas}` : b.rec ? 'fixa' : '', b.nota, b.pago ? 'Paga' : b.venc < today() ? 'Atrasada' : 'A pagar', b.pago ? ddmmyy(b.pago.data) : '', b.pago ? n(b.pago.valor) : '', b.pago?.forma || '', b.codigo, b.obs].map(c).join(';'));
+  await entregar(nome, new Blob(['\ufeff' + [head.join(';'), ...rows].join('\r\n')], { type: 'text/csv' }), 'text/csv');
 }
 function baixarICS(lista) {
   const t = today();
@@ -950,7 +1201,7 @@ function baixarICS(lista) {
   // O iPhone abre o Calendário quando recebe um endereço .ics de verdade.
   // O service worker guarda o arquivo e o entrega como se viesse da internet.
   if (navigator.serviceWorker?.controller && window.caches) {
-    caches.open('contas-v1')
+    caches.open('contas-v2')
       .then(c => c.put('lembretes.ics', new Response(texto, { headers: { 'Content-Type': 'text/calendar; charset=utf-8' } })))
       .then(() => { toast(msg); location.href = 'lembretes.ics?v=' + Date.now(); })
       .catch(() => entregar('lembretes-contas.ics', new Blob([texto], { type: 'text/calendar' }), 'text/calendar'));
@@ -967,11 +1218,13 @@ function comoFunciona() {
   sheet({
     title: 'Como usar', left: 'Fechar', body: `<ol class="steps">
       <li><span><b>Lance a conta</b><span>Toque no botão azul <b>+</b>. Digite o valor, escolha o que é e a data de vencimento. Pode tirar foto do boleto.</span></span></li>
+      <li><span><b>Atalho: foto do boleto</b><span>No formulário, toque em “Foto do boleto”. O app lê o código de barras (ou o QR Code do Pix) e preenche valor e vencimento sozinho.</span></span></li>
       <li><span><b>Parcelado ou todo mês?</b><span>Ligue “Parcelado” e o app divide sozinho. Confira as datas e os valores com a nota. Ligue “Conta fixa” para aluguel, luz, funcionários…</span></span></li>
       <li><span><b>Pague com um toque</b><span>Toque no círculo ao lado da conta. Se pagou com juros, mude o valor. Para pagar várias, use “Selecionar” ou “Pagar todas”.</span></span></li>
       <li><span><b>Fique de olho no início</b><span>Vermelho = atrasada. Laranja = vence em até 2 dias. Verde = paga.</span></span></li>
       <li><span><b>Ative os lembretes</b><span>Em Ajustes › Lembretes no Calendário, o iPhone avisa 2 dias antes.</span></span></li>
-      <li><span><b>Faça backup todo mês</b><span>As contas ficam só neste iPhone. Ajustes › Fazer backup e guarde o arquivo no iCloud Drive.</span></span></li>
+      <li><span><b>Entradas e saldo</b><span>Em Relatórios, lance o que entra (pacientes, convênios) e veja quanto sobrou no mês. Lá também sai o PDF para o contador.</span></span></li>
+      <li><span><b>Faça backup toda semana</b><span>As contas ficam só neste iPhone. Ajustes › Fazer backup e guarde o arquivo no iCloud Drive.</span></span></li>
     </ol>`,
   });
 }
@@ -1099,12 +1352,13 @@ function telaLocais() {
 
 /* ================= senha ================= */
 const hash = async s => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('contas:' + s)))].map(b => b.toString(16).padStart(2, '0')).join('');
-function teclado({ titulo, sub = '', cancel = false, esqueci = false }) {
+function teclado({ titulo, sub = '', cancel = false, esqueci = false, bio = false }) {
   return new Promise(res => {
     const el = document.createElement('div');
     el.className = 'lock';
     let v = '';
     el.innerHTML = `${ic('lock', 34)}<h2>${esc(titulo)}</h2><p class="help" style="margin:0;text-align:center">${sub}</p><div class="pdots">${'<i></i>'.repeat(4)}</div>
+      ${bio ? `<button class="link b" data-k="bio" style="font-size:17px">${ic('face', 24)} Usar Face ID</button>` : ''}
       <div class="keys">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button data-k="${n}">${n}</button>`).join('')}<button class="t" data-k="x">${cancel ? 'Cancelar' : esqueci ? 'Esqueci' : ''}</button><button data-k="0">0</button><button class="t" data-k="del" aria-label="Apagar">${ic('chevL', 26)}</button></div>`;
     document.body.appendChild(el);
     const dots = $$('.pdots i', el);
@@ -1113,6 +1367,7 @@ function teclado({ titulo, sub = '', cancel = false, esqueci = false }) {
       const k = e.target.closest('[data-k]')?.dataset.k;
       if (!k) return;
       if (k === 'x') { if (cancel || esqueci) res({ acao: cancel ? 'cancel' : 'esqueci', el: el.api }); return; }
+      if (k === 'bio') { res({ acao: 'bio', el: el.api }); return; }
       if (k === 'del') v = v.slice(0, -1); else if (v.length < 4) v += k;
       dots.forEach((d, i) => d.classList.toggle('on', i < v.length));
       if (v.length === 4) { const pin = v; setTimeout(() => res({ pin, el: el.api }), 120); }
@@ -1123,7 +1378,11 @@ async function bloquear() {
   if (!S.cfg.pin || S.locked) return;
   S.locked = true;
   for (;;) {
-    const r = await teclado({ titulo: 'Digite a senha', sub: 'Contas a Pagar', esqueci: true });
+    const r = await teclado({ titulo: 'Digite a senha', sub: 'Contas a Pagar', esqueci: true, bio: !!(S.cfg.bio && S.bioOk) });
+    if (r.acao === 'bio') {
+      if (await bioUsar()) { r.el.close(); S.locked = false; return; }
+      r.el.close(); continue;
+    }
     if (r.acao === 'esqueci') {
       r.el.close();
       const ok = await ask('Esqueceu a senha?', 'Por segurança, a única forma é <b>apagar todas as contas deste iPhone</b>. Depois você pode restaurar um backup.', [{ t: 'Tentar de novo', v: false, c: 'b' }, { t: 'Apagar tudo', v: true, c: 'danger' }]);
@@ -1136,6 +1395,33 @@ async function bloquear() {
     r.el.close();
   }
 }
+const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const unb64 = t => Uint8Array.from(atob(t), c => c.charCodeAt(0));
+async function bioDisponivel() {
+  try { return !!window.PublicKeyCredential && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(); } catch { return false; }
+}
+// O Face ID é usado só como “chave” para destravar o app neste iPhone; nada sai do aparelho.
+async function bioUsar() {
+  try {
+    const a = await navigator.credentials.get({ publicKey: { challenge: crypto.getRandomValues(new Uint8Array(32)), allowCredentials: [{ type: 'public-key', id: unb64(S.cfg.bio), transports: ['internal'] }], userVerification: 'required', timeout: 60000 } });
+    return !!a;
+  } catch { return false; }
+}
+async function configurarBio() {
+  if (S.cfg.bio) {
+    if (!(await ask('Desligar Face ID?', 'O app vai pedir só a senha de 4 números.', [{ t: 'Cancelar', v: false }, { t: 'Desligar', v: true, c: 'danger' }]))) return;
+    S.cfg.bio = null; await saveCfg(); render(); return toast('Face ID desligado');
+  }
+  try {
+    const cred = await navigator.credentials.create({ publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)), rp: { name: 'Contas a Pagar' },
+      user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'Contas a Pagar', displayName: 'Contas a Pagar' },
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+      authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'discouraged' },
+      timeout: 60000, attestation: 'none' } });
+    S.cfg.bio = b64(cred.rawId); await saveCfg(); render(); toast('Face ID ligado');
+  } catch { ask('Não deu para ligar o Face ID', 'Confira se o Face ID está ativo em Ajustes do iPhone › Face ID e Código. A senha de 4 números continua funcionando.'); }
+}
 async function configurarPin() {
   if (S.cfg.pin) {
     const a = await ask('Senha', '', [{ t: 'Mudar senha', v: 'mudar' }, { t: 'Desligar senha', v: 'off', c: 'danger' }, { t: 'Cancelar', v: null, c: 'b' }]);
@@ -1144,7 +1430,7 @@ async function configurarPin() {
     r.el.close();
     if (r.acao) return;
     if (await hash(r.pin) !== S.cfg.pin) return toast('Senha errada');
-    if (a === 'off') { S.cfg.pin = null; await saveCfg(); render(); return toast('Senha desligada'); }
+    if (a === 'off') { S.cfg.pin = null; S.cfg.bio = null; await saveCfg(); render(); return toast('Senha desligada'); }
   }
   const r1 = await teclado({ titulo: 'Crie uma senha', sub: '4 números. Anote em lugar seguro: se esquecer, só apagando as contas.', cancel: true });
   r1.el.close();
@@ -1175,6 +1461,8 @@ async function carregarExemplos() {
   const rec = { ...ex, id: uid(), valor: 280000, cat: 'aluguel', local: 'Consultório', desc: 'Aluguel do consultório', dia: 10, inicio: addMonths(t, -2).slice(0, 7), gerados: [], pulados: [], parado: false };
   const rec2 = { ...ex, id: uid(), valor: 195000, cat: 'funcionarios', local: 'Consultório', desc: 'Salário auxiliar', dia: 5, inicio: addMonths(t, -2).slice(0, 7), gerados: [], pulados: [], parado: false };
   await saveRec(rec); await saveRec(rec2);
+  for (const [i, [v, tipo, desc, dd, r]] of [[45000, 'particular', 'Maria – restauração', -10, 1], [28000, 'particular', 'João – limpeza', -7, 1], [312000, 'convenio', 'Repasse Odontoprev', -5, 1], [90000, 'particular', 'Carla – clareamento (1/2)', -1, 1], [185000, 'convenio', 'Repasse Amil Dental', 12, 0]].entries())
+    await saveEnt({ id: uid(), valor: v, tipo, desc, data: addDays(t, dd), local: 'Consultório', recebido: !!r, criado: Date.now() + i, exemplo: true });
   await saveBills(L);
   await gerarFixas();
   // marca fixas antigas como pagas
@@ -1189,6 +1477,7 @@ async function limparExemplos() {
   const rs = S.recs.filter(r => r.exemplo);
   await DB.del('recs', rs.map(r => r.id));
   S.recs = S.recs.filter(r => !r.exemplo);
+  for (const e of S.entradas.filter(e => e.exemplo)) await delEnt(e.id);
   render(false); toast('Exemplos apagados');
 }
 async function apagarTudo(semPerguntar) {
@@ -1196,8 +1485,8 @@ async function apagarTudo(semPerguntar) {
     const v = await ask('Apagar todos os dados?', 'Todas as contas, fotos e contas fixas deste iPhone serão apagadas. Para confirmar, digite APAGAR.', [{ t: 'Cancelar', v: false }, { t: 'Apagar', v: true, c: 'danger' }], { ph: 'APAGAR' });
     if ((v || '').toUpperCase() !== 'APAGAR') return;
   }
-  await Promise.all(['bills', 'recs', 'photos'].map(DB.clear));
-  S.bills = []; S.recs = []; S.cfg.pin = null; S.cfg.backup = null; await saveCfg();
+  await Promise.all(['bills', 'recs', 'photos', 'entradas'].map(DB.clear));
+  S.bills = []; S.recs = []; S.entradas = []; S.cfg.pin = null; S.cfg.bio = null; S.cfg.backup = null; await saveCfg();
   fotoURLs.clear(); render(false); toast('Tudo apagado');
 }
 
@@ -1231,6 +1520,12 @@ async function acao(act, ds) {
       try { const p = await Notification.requestPermission(); if (p === 'granted') { badge(); toast('Número no ícone ligado'); } else toast('Permissão negada. Ative em Ajustes do iPhone › Notificações.'); } catch { toast('Instale o app na Tela de Início para usar isso.'); }
       render(); break;
     case 'pin': configurarPin(); break;
+    case 'bio': configurarBio(); break;
+    case 'fonte': S.cfg.fonte = Number(ds.v); aplicarFonte(); await saveCfg(); render(); break;
+    case 'novaentrada': formEntrada(); break;
+    case 'entrada': formEntrada(S.entradas.find(x => x.id === ds.id)); break;
+    case 'pdf': relatorioPDF(); break;
+    case 'csvmes': planilha(filtrar(S.bills).filter(b => b.venc.startsWith(S.rel)), `contas-${S.rel}.csv`); break;
     case 'fixas': telaFixas(); break;
     case 'categorias': telaCategorias(); break;
     case 'locais': telaLocais(); break;
@@ -1264,13 +1559,15 @@ document.addEventListener('visibilitychange', async () => {
 /* ================= início ================= */
 (async () => {
   try {
-    const [bills, recs, kv] = await Promise.all([DB.all('bills'), DB.all('recs'), DB.get('kv', 'cfg')]);
-    S.bills = bills; S.recs = recs;
+    const [bills, recs, kv, ents] = await Promise.all([DB.all('bills'), DB.all('recs'), DB.get('kv', 'cfg'), DB.all('entradas')]);
+    S.bills = bills; S.recs = recs; S.entradas = ents;
     if (kv) S.cfg = { ...S.cfg, ...kv };
   } catch (e) {
     $('#view').innerHTML = `<div class="screen"><h1>Contas a Pagar</h1><div class="note"><span class="ico" style="background:var(--red)">${ic('warn', 18)}</span><span><b>Não consegui abrir o armazenamento</b><p>Se estiver no modo de navegação privada do Safari, abra em uma aba normal.</p></span></div></div>`;
     return;
   }
+  aplicarFonte();
+  S.bioOk = await bioDisponivel();
   if (S.cfg.pin) bloquear();
   await gerarFixas();
   render(false);
