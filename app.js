@@ -486,7 +486,7 @@ function telaAjustes() {
     </div>
     <div class="lbl">Zona de perigo</div>
     <div class="list"><button class="row plain danger" data-act="apagartudo"><span class="mid"><span class="t">Apagar todos os dados</span></span></button></div>
-    <p class="foot" style="text-align:center;margin-top:24px">Contas a Pagar · versão 1.2<br>${plural(S.bills.length, 'conta guardada', 'contas guardadas')} neste iPhone</p>
+    <p class="foot" style="text-align:center;margin-top:24px">Contas a Pagar · versão 1.3<br>${plural(S.bills.length, 'conta guardada', 'contas guardadas')} neste iPhone</p>
   </div>`;
 }
 
@@ -618,6 +618,15 @@ async function lerCodigoDaFoto(file) {
   try {
     const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
     const c = document.createElement('canvas'), ctx = c.getContext('2d', { willReadFrequently: true });
+    // 1º: leitor próprio de boleto (aguenta imagem pequena ou borrada)
+    for (const lado of [2400, 1200, 1700]) {
+      const k = Math.min(1, lado / Math.max(img.naturalWidth, img.naturalHeight));
+      c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      try { const d = LeitorBarras.lerCanvas(c); if (d) return d; } catch { /* segue */ }
+      if (k === 1) break;
+    }
+    // 2º: ZXing (QR Code do Pix e outros casos)
     for (const lado of [1400, 2200, 900]) {
       for (const giro of [0, 90]) {
         const k = Math.min(1, lado / Math.max(img.naturalWidth, img.naturalHeight));
