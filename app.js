@@ -486,7 +486,7 @@ function telaAjustes() {
     </div>
     <div class="lbl">Zona de perigo</div>
     <div class="list"><button class="row plain danger" data-act="apagartudo"><span class="mid"><span class="t">Apagar todos os dados</span></span></button></div>
-    <p class="foot" style="text-align:center;margin-top:24px">Contas a Pagar · versão 1.4<br>${plural(S.bills.length, 'conta guardada', 'contas guardadas')} neste iPhone</p>
+    <p class="foot" style="text-align:center;margin-top:24px">Contas a Pagar · versão 1.5<br>${plural(S.bills.length, 'conta guardada', 'contas guardadas')} neste iPhone</p>
   </div>`;
 }
 
@@ -1258,9 +1258,13 @@ function baixarICS(lista, recs = [], silencioso = false) {
   // O iPhone abre o Calendário quando recebe um endereço .ics de verdade.
   // O service worker guarda o arquivo e o entrega como se viesse da internet.
   if (navigator.serviceWorker?.controller && window.caches) {
-    caches.open('contas-v2')
+    caches.open('contas-arquivos')
       .then(c => c.put('lembretes.ics', new Response(texto, { headers: { 'Content-Type': 'text/calendar; charset=utf-8' } })))
-      .then(() => { toast(msg); location.href = 'lembretes.ics?v=' + Date.now(); })
+      .then(() => fetch('lembretes.ics?checar=' + Date.now(), { redirect: 'manual' }))
+      .then(r => {
+        if (!r.ok || !/calendar/.test(r.headers.get('Content-Type') || '')) throw new Error('sem arquivo');
+        toast(msg); location.href = 'lembretes.ics?v=' + Date.now();
+      })
       .catch(() => entregar('lembretes-contas.ics', new Blob([texto], { type: 'text/calendar' }), 'text/calendar'));
     return;
   }
