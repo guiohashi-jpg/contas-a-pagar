@@ -462,6 +462,7 @@ function telaAjustes() {
     <div class="list">
       ${lin('autocal', 'calendar', 'var(--red)', 'Lembrete ao salvar conta', S.cfg.autoCal !== false ? 'Ligado — abre o Calendário, é só tocar em Adicionar' : 'Desligado')}
       ${lin('ics', 'repeat', '#8e8e93', 'Mandar todas as contas de novo', 'Só se trocou de iPhone ou apagou os lembretes')}
+      ${lin('testecal', 'calendar', 'var(--blue)', 'Testar lembrete no Calendário', 'Descubra qual jeito funciona no seu iPhone')}
       ${'setAppBadge' in navigator ? lin('badge', 'bell', 'var(--orange)', 'Número no ícone do app', (window.Notification && Notification.permission === 'granted') ? 'Ligado' : 'Mostra quantas contas vencem logo') : ''}
     </div>
     <p class="help">O app Calendário do iPhone avisa 2 dias antes e no dia, mesmo com este app fechado. Contas fixas entram uma vez só e se repetem todo mês. Ao pagar, o lembrete continua no Calendário: é só ignorar.</p>
@@ -486,7 +487,7 @@ function telaAjustes() {
     </div>
     <div class="lbl">Zona de perigo</div>
     <div class="list"><button class="row plain danger" data-act="apagartudo"><span class="mid"><span class="t">Apagar todos os dados</span></span></button></div>
-    <p class="foot" style="text-align:center;margin-top:24px">Contas a Pagar · versão 1.5<br>${plural(S.bills.length, 'conta guardada', 'contas guardadas')} neste iPhone</p>
+    <p class="foot" style="text-align:center;margin-top:24px">Contas a Pagar · versão 1.6<br>${plural(S.bills.length, 'conta guardada', 'contas guardadas')} neste iPhone</p>
   </div>`;
 }
 
@@ -1173,6 +1174,54 @@ async function entregar(nome, blob, tipo) {
 const blobToData = b => new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(b); });
 const dataToBlob = async d => (await fetch(d)).blob();
 
+/* ---- teste: qual jeito de abrir o Calendário funciona neste iPhone ---- */
+function icsTeste(letra) {
+  const amanha = addDays(today(), 1).replace(/-/g, '');
+  const depois = addDays(today(), 2).replace(/-/g, '');
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Contas a Pagar//PT', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
+    'BEGIN:VEVENT', `UID:teste-${letra}-${Date.now()}@contas-a-pagar`, `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)}Z`,
+    `DTSTART;VALUE=DATE:${amanha}`, `DTEND;VALUE=DATE:${depois}`, `SUMMARY:TESTE jeito ${letra} - Contas a Pagar`,
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Teste', 'TRIGGER:PT9H', 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+}
+function testarCalendario() {
+  const jeitos = [
+    ['A', 'Abrir pelo app (jeito atual)'],
+    ['B', 'Menu Compartilhar'],
+    ['C', 'Abrir como “data”'],
+    ['D', 'Abrir como arquivo temporário'],
+    ['E', 'Arquivo fixo do site'],
+    ['F', 'Arquivo fixo por outro endereço'],
+  ];
+  const sh = sheet({ title: 'Testar lembrete', left: 'Fechar', body: `
+    <p class="help" style="margin-top:0">Toque em cada botão, um de cada vez. Se aparecer a tela do Calendário, toque em <b>Adicionar</b>.
+    Depois abra o app <b>Calendário</b> e veja ${'amanhã'} (os jeitos E e F aparecem no dia 16/12): cada teste aparece com a letra dele, ex.: “TESTE jeito B”.<br><br>
+    Depois me diga <b>quais letras apareceram no Calendário</b>.</p>
+    <div class="list">${jeitos.map(([l, t]) => `<button class="row" data-j="${l}" style="width:100%;text-align:left;padding:14px 16px;font-size:calc(17px * var(--fs))"><b style="color:var(--blue);margin-right:10px">${l}</b>${t}</button>`).join('')}</div>` });
+  sh.b.onclick = async e => {
+    const b = e.target.closest('[data-j]'); if (!b) return;
+    const l = b.dataset.j, texto = icsTeste(l), blob = new Blob([texto], { type: 'text/calendar' });
+    try {
+      if (l === 'A') {
+        const c = await caches.open('contas-arquivos');
+        await c.put('lembretes.ics', new Response(texto, { headers: { 'Content-Type': 'text/calendar; charset=utf-8' } }));
+        location.href = 'lembretes.ics?v=' + Date.now();
+      } else if (l === 'B') {
+        const file = new File([blob], 'lembrete-teste.ics', { type: 'text/calendar' });
+        if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file] });
+        else toast('Este iPhone não deixou compartilhar o arquivo');
+      } else if (l === 'C') {
+        location.href = 'data:text/calendar;charset=utf-8,' + encodeURIComponent(texto);
+      } else if (l === 'D') {
+        location.href = URL.createObjectURL(blob);
+      } else if (l === 'E') {
+        window.open('cal/teste.ics', '_blank');
+      } else if (l === 'F') {
+        window.open('https://cdn.jsdelivr.net/gh/guiohashi-jpg/contas-a-pagar@main/cal/teste.ics', '_blank');
+      }
+    } catch (err) { if (err?.name !== 'AbortError') toast('Jeito ' + l + ' deu erro: ' + (err?.message || err)); }
+  };
+}
+
 async function fazerBackup() {
   toast('Preparando backup…');
   const fotos = await DB.all('photos');
@@ -1577,6 +1626,7 @@ async function acao(act, ds) {
     case 'restaurar': restaurar(); break;
     case 'csv': planilha(); break;
     case 'ics': baixarICS(S.bills.filter(b => !b.rec), S.recs); break;
+    case 'testecal': testarCalendario(); break;
     case 'autocal': S.cfg.autoCal = S.cfg.autoCal === false; await saveCfg(); render(); toast(S.cfg.autoCal ? 'Lembrete ao salvar: ligado' : 'Lembrete ao salvar: desligado'); break;
     case 'badge':
       try { const p = await Notification.requestPermission(); if (p === 'granted') { badge(); toast('Número no ícone ligado'); } else toast('Permissão negada. Ative em Ajustes do iPhone › Notificações.'); } catch { toast('Instale o app na Tela de Início para usar isso.'); }
