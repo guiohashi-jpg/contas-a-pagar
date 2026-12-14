@@ -1,5 +1,5 @@
 // Guarda o app no iPhone para abrir sem internet.
-const CACHE = 'contas-v7';
+const CACHE = 'contas-v8';
 const ARQ = 'contas-arquivos'; // arquivos criados pelo app (lembretes do Calendário)
 const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'boleto.js', 'barras.js', 'ocr.js', 'vendor/zxing.min.js', 'vendor/jspdf.min.js', 'manifest.webmanifest',
   'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png'];

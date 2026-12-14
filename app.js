@@ -460,12 +460,12 @@ function telaAjustes() {
     ${!S.cfg.pin && S.bioOk ? '<p class="help">Ligue a senha para poder usar o Face ID.</p>' : ''}
     <div class="lbl">Lembretes</div>
     <div class="list">
-      ${lin('autocal', 'calendar', 'var(--red)', 'Lembrete ao salvar conta', S.cfg.autoCal !== false ? 'Ligado — abre o Calendário, é só tocar em Adicionar' : 'Desligado')}
+      ${lin('atalho', 'calendar', 'var(--red)', 'Lembretes no Calendário', S.cfg.atalho ? 'Ligado — pelo app Atalhos' : 'Toque para configurar (3 minutos, uma vez só)')}
+      ${S.cfg.atalho ? lin('autocal', 'bell', 'var(--orange)', 'Lembrete ao salvar conta', S.cfg.autoCal !== false ? 'Ligado — cria sozinho ao salvar' : 'Desligado') : ''}
       ${lin('ics', 'repeat', '#8e8e93', 'Mandar todas as contas de novo', 'Só se trocou de iPhone ou apagou os lembretes')}
-      ${lin('testecal', 'calendar', 'var(--blue)', 'Testar lembrete no Calendário', 'Descubra qual jeito funciona no seu iPhone')}
       ${'setAppBadge' in navigator ? lin('badge', 'bell', 'var(--orange)', 'Número no ícone do app', (window.Notification && Notification.permission === 'granted') ? 'Ligado' : 'Mostra quantas contas vencem logo') : ''}
     </div>
-    <p class="help">O app Calendário do iPhone avisa 2 dias antes e no dia, mesmo com este app fechado. Contas fixas entram uma vez só e se repetem todo mês. Ao pagar, o lembrete continua no Calendário: é só ignorar.</p>
+    <p class="help">O app Calendário do iPhone avisa 2 dias antes, mesmo com este app fechado. Contas fixas entram para os próximos 12 meses (use “Mandar todas as contas de novo” uma vez por ano). Ao pagar, o lembrete continua no Calendário: é só ignorar.</p>
     <div class="lbl">Organização</div>
     <div class="list">
       ${lin('fixas', 'repeat', 'var(--blue)', 'Contas fixas', nFixas ? plural(nFixas, 'conta se repete', 'contas se repetem') + ' todo mês' : 'Nenhuma ainda')}
@@ -487,7 +487,7 @@ function telaAjustes() {
     </div>
     <div class="lbl">Zona de perigo</div>
     <div class="list"><button class="row plain danger" data-act="apagartudo"><span class="mid"><span class="t">Apagar todos os dados</span></span></button></div>
-    <p class="foot" style="text-align:center;margin-top:24px">Contas a Pagar · versão 1.6<br>${plural(S.bills.length, 'conta guardada', 'contas guardadas')} neste iPhone</p>
+    <p class="foot" style="text-align:center;margin-top:24px">Contas a Pagar · versão 1.7<br>${plural(S.bills.length, 'conta guardada', 'contas guardadas')} neste iPhone</p>
   </div>`;
 }
 
@@ -873,7 +873,7 @@ async function formConta(edit = null, dataInicial = null) {
       if (f.fixa) await gerarFixas();
       sh.close(true);
       toast(f.parcelado ? `${f.n} parcelas lançadas` : f.fixa ? 'Conta fixa criada' : 'Conta lançada');
-      if (S.cfg.autoCal !== false) setTimeout(() => baixarICS(recNovo ? [] : lista, recNovo ? [recNovo] : [], true), 700);
+      if (S.cfg.autoCal !== false) setTimeout(() => baixarICS(recNovo ? [] : lista, recNovo ? [recNovo] : [], true), 300);
     } else {
       const nova = { ...edit, ...comum, venc: f.venc, exemplo: edit.exemplo };
       const lista = [nova];
@@ -1174,54 +1174,6 @@ async function entregar(nome, blob, tipo) {
 const blobToData = b => new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(b); });
 const dataToBlob = async d => (await fetch(d)).blob();
 
-/* ---- teste: qual jeito de abrir o Calendário funciona neste iPhone ---- */
-function icsTeste(letra) {
-  const amanha = addDays(today(), 1).replace(/-/g, '');
-  const depois = addDays(today(), 2).replace(/-/g, '');
-  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Contas a Pagar//PT', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
-    'BEGIN:VEVENT', `UID:teste-${letra}-${Date.now()}@contas-a-pagar`, `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)}Z`,
-    `DTSTART;VALUE=DATE:${amanha}`, `DTEND;VALUE=DATE:${depois}`, `SUMMARY:TESTE jeito ${letra} - Contas a Pagar`,
-    'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Teste', 'TRIGGER:PT9H', 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
-}
-function testarCalendario() {
-  const jeitos = [
-    ['A', 'Abrir pelo app (jeito atual)'],
-    ['B', 'Menu Compartilhar'],
-    ['C', 'Abrir como “data”'],
-    ['D', 'Abrir como arquivo temporário'],
-    ['E', 'Arquivo fixo do site'],
-    ['F', 'Arquivo fixo por outro endereço'],
-  ];
-  const sh = sheet({ title: 'Testar lembrete', left: 'Fechar', body: `
-    <p class="help" style="margin-top:0">Toque em cada botão, um de cada vez. Se aparecer a tela do Calendário, toque em <b>Adicionar</b>.
-    Depois abra o app <b>Calendário</b> e veja ${'amanhã'} (os jeitos E e F aparecem no dia 16/12): cada teste aparece com a letra dele, ex.: “TESTE jeito B”.<br><br>
-    Depois me diga <b>quais letras apareceram no Calendário</b>.</p>
-    <div class="list">${jeitos.map(([l, t]) => `<button class="row" data-j="${l}" style="width:100%;text-align:left;padding:14px 16px;font-size:calc(17px * var(--fs))"><b style="color:var(--blue);margin-right:10px">${l}</b>${t}</button>`).join('')}</div>` });
-  sh.b.onclick = async e => {
-    const b = e.target.closest('[data-j]'); if (!b) return;
-    const l = b.dataset.j, texto = icsTeste(l), blob = new Blob([texto], { type: 'text/calendar' });
-    try {
-      if (l === 'A') {
-        const c = await caches.open('contas-arquivos');
-        await c.put('lembretes.ics', new Response(texto, { headers: { 'Content-Type': 'text/calendar; charset=utf-8' } }));
-        location.href = 'lembretes.ics?v=' + Date.now();
-      } else if (l === 'B') {
-        const file = new File([blob], 'lembrete-teste.ics', { type: 'text/calendar' });
-        if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file] });
-        else toast('Este iPhone não deixou compartilhar o arquivo');
-      } else if (l === 'C') {
-        location.href = 'data:text/calendar;charset=utf-8,' + encodeURIComponent(texto);
-      } else if (l === 'D') {
-        location.href = URL.createObjectURL(blob);
-      } else if (l === 'E') {
-        window.open('cal/teste.ics', '_blank');
-      } else if (l === 'F') {
-        window.open('https://cdn.jsdelivr.net/gh/guiohashi-jpg/contas-a-pagar@main/cal/teste.ics', '_blank');
-      }
-    } catch (err) { if (err?.name !== 'AbortError') toast('Jeito ' + l + ' deu erro: ' + (err?.message || err)); }
-  };
-}
-
 async function fazerBackup() {
   toast('Preparando backup…');
   const fotos = await DB.all('photos');
@@ -1276,51 +1228,52 @@ function proximaFixa(r) {
   let d = addMonths(t.slice(0, 7) + '-01', 0, r.dia);
   return d >= t ? d : addMonths(t.slice(0, 7) + '-01', 1, r.dia);
 }
+const NOME_ATALHO = 'Contas Lembrete';
+// O iPhone não deixa app da tela de início abrir o Calendário.
+// O app Atalhos da Apple pode: mandamos as contas para ele, uma por linha.
 function baixarICS(lista, recs = [], silencioso = false) {
   const t = today();
   lista = lista.filter(b => !b.pago && b.venc >= t);
   recs = recs.filter(r => !r.parado);
   if (!lista.length && !recs.length) return silencioso ? null : ask('Nada para lembrar', 'Não há contas futuras pendentes. Contas atrasadas aparecem no início do app.');
-  const e = s => String(s).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
-  const st = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
-  const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Contas a Pagar//PT-BR', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:Contas a Pagar'];
-  for (const b of lista) {
-    const txt = `${titulo(b)} – ${money(b.valor)}`;
-    L.push('BEGIN:VEVENT', `UID:${b.id}@contas-a-pagar`, `DTSTAMP:${st}`, `DTSTART;VALUE=DATE:${b.venc.replace(/-/g, '')}`, `DTEND;VALUE=DATE:${addDays(b.venc, 1).replace(/-/g, '')}`,
-      `SUMMARY:${e('Pagar: ' + txt)}`, `DESCRIPTION:${e([cat(b.cat).nome, b.local, b.parcelas > 1 ? `Parcela ${b.parcela}/${b.parcelas}` : '', b.nota ? 'Nota ' + b.nota : '', b.codigo ? 'Código: ' + b.codigo : ''].filter(Boolean).join('\n'))}`,
-      'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${e('Vence em 2 dias: ' + txt)}`, 'TRIGGER:-PT39H', 'END:VALARM',
-      'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${e('Vence hoje: ' + txt)}`, 'TRIGGER:PT9H', 'END:VALARM', 'END:VEVENT');
+  if (!S.cfg.atalho) return silencioso ? null : configurarAtalho();
+  const limpa = x => String(x).replace(/[|\n\r]/g, ' ');
+  const linha = (venc, txt) => `Pagar: ${limpa(txt)} (vence ${ddmmyy(venc)})`;
+  const L = lista.map(b => linha(b.venc, `${titulo(b)}${b.parcelas > 1 ? ` ${b.parcela}/${b.parcelas}` : ''} – ${money(b.valor)}`));
+  for (const r of recs) { // contas fixas: os próximos 12 meses
+    const ini = proximaFixa(r);
+    for (let i = 0; i < 12; i++) L.push(linha(addMonths(ini, i, r.dia), `${titulo(r)} – ${money(r.valor)}`));
   }
-  // contas fixas: um evento que se repete todo mês, para sempre
-  for (const r of recs) {
-    const ini = proximaFixa(r), txt = `${titulo(r)} – ${money(r.valor)}`;
-    const regra = r.dia <= 28 ? `FREQ=MONTHLY;BYMONTHDAY=${r.dia}` : `FREQ=MONTHLY;BYMONTHDAY=${r.dia},-1;BYSETPOS=1`;
-    L.push('BEGIN:VEVENT', `UID:fixa-${r.id}@contas-a-pagar`, `DTSTAMP:${st}`, `DTSTART;VALUE=DATE:${ini.replace(/-/g, '')}`, `DTEND;VALUE=DATE:${addDays(ini, 1).replace(/-/g, '')}`,
-      `RRULE:${regra}`, `SUMMARY:${e('Pagar: ' + txt)}`, `DESCRIPTION:${e([cat(r.cat).nome, r.local, 'Conta fixa: todo dia ' + r.dia].join('\n'))}`,
-      'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${e('Vence em 2 dias: ' + txt)}`, 'TRIGGER:-PT39H', 'END:VALARM',
-      'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${e('Vence hoje: ' + txt)}`, 'TRIGGER:PT9H', 'END:VALARM', 'END:VEVENT');
-  }
-  L.push('END:VCALENDAR');
-  const texto = L.join('\r\n');
-  const n = lista.length + recs.length;
-  const msg = n === 1 ? 'Toque em “Adicionar” para o iPhone te avisar 2 dias antes' : `Toque em “Adicionar todos” para o iPhone te avisar 2 dias antes`;
-  // O iPhone abre o Calendário quando recebe um endereço .ics de verdade.
-  // O service worker guarda o arquivo e o entrega como se viesse da internet.
-  if (navigator.serviceWorker?.controller && window.caches) {
-    caches.open('contas-arquivos')
-      .then(c => c.put('lembretes.ics', new Response(texto, { headers: { 'Content-Type': 'text/calendar; charset=utf-8' } })))
-      .then(() => fetch('lembretes.ics?checar=' + Date.now(), { redirect: 'manual' }))
-      .then(r => {
-        if (!r.ok || !/calendar/.test(r.headers.get('Content-Type') || '')) throw new Error('sem arquivo');
-        toast(msg); location.href = 'lembretes.ics?v=' + Date.now();
-      })
-      .catch(() => entregar('lembretes-contas.ics', new Blob([texto], { type: 'text/calendar' }), 'text/calendar'));
-    return;
-  }
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([texto], { type: 'text/calendar' }));
-  document.body.appendChild(a); a.click(); a.remove();
-  toast(msg);
+  abrirAtalho(L.join('\n'));
+}
+function abrirAtalho(texto) {
+  toast('Abrindo o app Atalhos… depois volte para cá.');
+  location.href = `shortcuts://run-shortcut?name=${encodeURIComponent(NOME_ATALHO)}&input=text&text=${encodeURIComponent(texto)}`;
+}
+function configurarAtalho() {
+  const p = (n, t) => `<li style="margin:0 0 12px"><b>${n}.</b> ${t}</li>`;
+  const sh = sheet({ title: 'Lembretes no Calendário', left: 'Fechar', body: `
+    <p class="help" style="margin-top:0">A Apple não deixa este app escrever no Calendário sozinho. O app <b>Atalhos</b> (já vem no iPhone) pode. Você cria um atalho <b>uma vez só</b> (uns 3 minutos) e depois toda conta salva vira lembrete 2 dias antes.</p>
+    <div class="list" style="padding:14px 16px 2px"><ol style="margin:0;padding-left:4px;list-style:none;line-height:1.45">
+      ${p(1, 'Abra o app <b>Atalhos</b> e toque no <b>＋</b> no canto de cima.')}
+      ${p(2, 'Toque no nome lá em cima (“Novo Atalho”) → <b>Renomear</b> → escreva exatamente: <b>Contas Lembrete</b>')}
+      ${p(3, 'Toque em <b>Buscar Ações</b>, procure <b>Dividir Texto</b> e toque nela. Toque na palavra azul <b>Texto</b> e escolha <b>Entrada do Atalho</b>. O separador fica <b>Novas Linhas</b>.')}
+      ${p(4, 'Busque e adicione <b>Repetir com Cada</b>.')}
+      ${p(5, 'Busque e adicione <b>Obter Datas da Entrada</b> (ela entra dentro do Repetir). A entrada deve ser <b>Item Repetido</b>.')}
+      ${p(6, 'Busque e adicione <b>Adicionar Novo Evento</b>. Nele: toque em <b>Evento</b> (título) → escolha <b>Item Repetido</b>. Em <b>Início</b> e <b>Fim</b> escolha <b>Datas</b>. Toque na setinha <b>›</b> e ligue <b>Dia Inteiro</b>; em <b>Alerta</b> escolha <b>2 dias antes</b>; desligue <b>Mostrar ao Executar</b>.')}
+      ${p(7, 'Confira que o <b>Fim do Repetir</b> ficou depois do evento. Toque em <b>OK</b>.')}
+    </ol></div>
+    <p class="help">Na primeira vez o iPhone pergunta se o atalho pode usar o Calendário: toque em <b>Permitir</b>. Depois de criar o lembrete, toque no <b>◀ Contas</b> no canto de cima para voltar.</p>
+    <button class="btn" type="button" id="at-teste">${ic('calendar', 20)} Já criei — testar agora</button>
+    ${S.cfg.atalho ? `<button class="btn gray" type="button" id="at-off">Desligar lembretes</button>` : ''}` });
+  $('#at-teste', sh.b).onclick = async () => {
+    S.cfg.atalho = true; await saveCfg();
+    const am = addDays(today(), 1);
+    abrirAtalho(`TESTE Contas a Pagar – pode apagar (vence ${ddmmyy(am)})`);
+    sh.close(true); render();
+    setTimeout(() => ask('Deu certo?', 'Abra o Calendário e veja amanhã: deve ter “TESTE Contas a Pagar”. Se não apareceu, confira os passos e me mande um print do atalho.'), 1500);
+  };
+  $('#at-off', sh.b)?.addEventListener('click', async () => { S.cfg.atalho = false; await saveCfg(); sh.close(true); render(); toast('Lembretes desligados'); });
 }
 
 /* ================= ajustes: telas auxiliares ================= */
@@ -1332,7 +1285,7 @@ function comoFunciona() {
       <li><span><b>Parcelado ou todo mês?</b><span>Ligue “Parcelado” e o app divide sozinho. Confira as datas e os valores com a nota. Ligue “Conta fixa” para aluguel, luz, funcionários…</span></span></li>
       <li><span><b>Pague com um toque</b><span>Toque no círculo ao lado da conta. Se pagou com juros, mude o valor. Para pagar várias, use “Selecionar” ou “Pagar todas”.</span></span></li>
       <li><span><b>Fique de olho no início</b><span>Vermelho = atrasada. Laranja = vence em até 2 dias. Verde = paga.</span></span></li>
-      <li><span><b>Lembretes automáticos</b><span>Ao salvar uma conta, o Calendário do iPhone abre: toque em “Adicionar” e ele avisa 2 dias antes. Contas fixas se repetem todo mês sozinhas.</span></span></li>
+      <li><span><b>Lembretes automáticos</b><span>Configure uma vez em Ajustes › Lembretes no Calendário (usa o app Atalhos). Depois, toda conta salva vira lembrete 2 dias antes.</span></span></li>
       <li><span><b>Entradas e saldo</b><span>Em Relatórios, lance o que entra (pacientes, convênios) e veja quanto sobrou no mês. Lá também sai o PDF para o contador.</span></span></li>
       <li><span><b>Faça backup toda semana</b><span>As contas ficam só neste iPhone. Ajustes › Fazer backup e guarde o arquivo no iCloud Drive.</span></span></li>
     </ol>`,
@@ -1626,7 +1579,7 @@ async function acao(act, ds) {
     case 'restaurar': restaurar(); break;
     case 'csv': planilha(); break;
     case 'ics': baixarICS(S.bills.filter(b => !b.rec), S.recs); break;
-    case 'testecal': testarCalendario(); break;
+    case 'atalho': configurarAtalho(); break;
     case 'autocal': S.cfg.autoCal = S.cfg.autoCal === false; await saveCfg(); render(); toast(S.cfg.autoCal ? 'Lembrete ao salvar: ligado' : 'Lembrete ao salvar: desligado'); break;
     case 'badge':
       try { const p = await Notification.requestPermission(); if (p === 'granted') { badge(); toast('Número no ícone ligado'); } else toast('Permissão negada. Ative em Ajustes do iPhone › Notificações.'); } catch { toast('Instale o app na Tela de Início para usar isso.'); }
