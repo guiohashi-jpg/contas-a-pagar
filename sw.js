@@ -1,6 +1,6 @@
 // Guarda o app no iPhone para abrir sem internet.
-const CACHE = 'contas-v4';
-const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'boleto.js', 'barras.js', 'vendor/zxing.min.js', 'vendor/jspdf.min.js', 'manifest.webmanifest',
+const CACHE = 'contas-v5';
+const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'boleto.js', 'barras.js', 'ocr.js', 'vendor/zxing.min.js', 'vendor/jspdf.min.js', 'manifest.webmanifest',
   'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {

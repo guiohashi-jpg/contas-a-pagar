@@ -486,7 +486,7 @@ function telaAjustes() {
     </div>
     <div class="lbl">Zona de perigo</div>
     <div class="list"><button class="row plain danger" data-act="apagartudo"><span class="mid"><span class="t">Apagar todos os dados</span></span></button></div>
-    <p class="foot" style="text-align:center;margin-top:24px">Contas a Pagar · versão 1.3<br>${plural(S.bills.length, 'conta guardada', 'contas guardadas')} neste iPhone</p>
+    <p class="foot" style="text-align:center;margin-top:24px">Contas a Pagar · versão 1.4<br>${plural(S.bills.length, 'conta guardada', 'contas guardadas')} neste iPhone</p>
   </div>`;
 }
 
@@ -609,6 +609,13 @@ async function fotosHTML(ids, editavel, temp) {
 /* ================= leitura de código de barras / QR em foto ================= */
 const carregado = {};
 const carregar = src => carregado[src] ??= new Promise((res, rej) => { const el = document.createElement('script'); el.src = src; el.onload = res; el.onerror = () => { delete carregado[src]; rej(new Error('sem internet')); }; document.head.appendChild(el); });
+async function lerTextoDaFoto(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    return await LerDocumento.lerImagem(img, today());
+  } finally { URL.revokeObjectURL(url); }
+}
 async function lerCodigoDaFoto(file) {
   await carregar('vendor/zxing.min.js');
   const Z = window.ZXing;
@@ -689,7 +696,7 @@ async function formConta(edit = null, dataInicial = null) {
       <label class="btn gray">${ic('camera', 20)} Foto do boleto<input type="file" accept="image/*" data-scan></label>
       <button class="btn gray" type="button" id="f-colar">${ic('paste', 20)} Colar código</button>
     </div>
-    <p class="help" id="f-scanmsg">Tire foto do código de barras ou do QR Code do Pix: o app preenche valor e vencimento sozinho.</p>
+    <p class="help" id="f-scanmsg">Tire foto do boleto ou da nota (ou escolha um print): o app lê e preenche valor, vencimento e quem cobra sozinho.</p>
     <div class="lbl">O que é?</div>
     <div class="cats" id="f-cats">${cats().map(c => `<button type="button" class="cat ${f.cat === c.id ? 'on' : ''}" data-cat="${c.id}" aria-pressed="${f.cat === c.id}">${catIco(c.id, 'sm')}${esc(c.nome)}</button>`).join('')}</div>
     <div class="lbl">Quando vence</div>
@@ -747,6 +754,8 @@ async function formConta(edit = null, dataInicial = null) {
   /* ---- preencher pelo código do boleto / Pix ---- */
   const msgScan = (txt, cls = '') => { const m = $('#f-scanmsg', B); m.className = 'help ' + cls; m.innerHTML = txt; };
   const escolherCat = id => { f.cat = id; $$('.cat', B).forEach(x => { const on = x.dataset.cat === id; x.classList.toggle('on', on); x.setAttribute('aria-pressed', on); }); };
+  const SEGCAT = { 'Energia e gás': 'energia', Saneamento: 'agua', 'Telecomunicações': 'internet', Prefeitura: 'impostos', 'Órgão público': 'impostos', 'Multa de trânsito': 'impostos' };
+  const titulo = t => t.toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase());
   function aplicarCodigo(texto, silencioso) {
     const r = Boleto.ler(texto, today());
     if (!r) { if (!silencioso) msgScan('Não reconheci esse código. Ele deve ter 47 ou 48 números (boleto) ou começar com 000201 (Pix).', 'warn'); return false; }
@@ -755,7 +764,7 @@ async function formConta(edit = null, dataInicial = null) {
     const feito = [];
     if (r.valor) { f.valor = r.valor; vIn.value = fmtInput(r.valor); feito.push(`valor ${money(r.valor)}`); }
     if (r.venc) { f.venc = r.venc; $('#f-venc', B).value = r.venc; feito.push(`vencimento ${ddmm(r.venc)}`); }
-    const sug = { 'Energia e gás': 'energia', Saneamento: 'agua', 'Telecomunicações': 'internet', Prefeitura: 'impostos', 'Órgão público': 'impostos', 'Multa de trânsito': 'impostos' }[r.segmento];
+    const sug = SEGCAT[r.segmento];
     if (!f.cat && sug) { escolherCat(sug); feito.push(`categoria ${cat(sug).nome}`); }
     const d = $('#f-desc', B);
     if (r.tipo === 'pix' && r.nome && !d.value) { d.value = r.nome.toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase()); feito.push('descrição'); }
@@ -776,12 +785,30 @@ async function formConta(edit = null, dataInicial = null) {
     const file = e.target.files[0];
     e.target.value = '';
     if (!file) return;
-    msgScan('Lendo o código da foto…');
+    msgScan('<b>Lendo o boleto…</b> leva alguns segundos.');
     const blob = await comprimir(file);
     const id = uid(); temp[id] = blob; f.fotos.push(id); desenharFotos();
-    const txt = await lerCodigoDaFoto(file).catch(() => null);
-    if (txt && aplicarCodigo(txt)) { toast('Código lido! Foto guardada na conta.'); return; }
-    msgScan('Não consegui ler o código nesta foto (a foto ficou guardada na conta). Tente mais perto, com o código de barras inteiro e boa luz — ou digite a linha digitável lá embaixo.', 'warn');
+    // ao mesmo tempo: código de barras / QR e o texto escrito no documento
+    const [cod, doc] = await Promise.all([lerCodigoDaFoto(file).catch(() => null), lerTextoDaFoto(file).catch(() => null)]);
+    const codigo = cod || doc?.linha || null;
+    let r = codigo ? Boleto.ler(codigo, today()) : null;
+    if (r && !(r.ok || r.tipo === 'pix')) r = null;
+    const feito = [];
+    const valor = r?.valor || doc?.valor, venc = r?.venc || doc?.venc;
+    if (valor) { f.valor = valor; vIn.value = fmtInput(valor); feito.push(`valor ${money(valor)}`); }
+    if (venc) { f.venc = venc; $('#f-venc', B).value = venc; feito.push(`vencimento ${ddmmyy(venc)}`); }
+    const d = $('#f-desc', B), nota = $('#f-nota', B);
+    const nome = r?.tipo === 'pix' && r.nome ? titulo(r.nome) : doc?.nome;
+    if (nome && !d.value) { d.value = nome; feito.push(`quem cobra (${nome})`); }
+    if (doc?.doc && !nota.value) { nota.value = doc.doc; feito.push(`nº ${doc.doc}`); }
+    if (r) $('#f-cod', B).value = r.tipo === 'pix' ? codigo.trim() : Boleto.formatarLinha(r.linha);
+    const sugCat = (r && SEGCAT[r.segmento]) || doc?.cat || (nome && LerDocumento.sugerirCat(nome));
+    if (!f.cat && sugCat) { escolherCat(sugCat); feito.push(`categoria ${cat(sugCat).nome}`); }
+    prev();
+    if (feito.length) {
+      msgScan(`<span style="color:var(--green);font-weight:600">Preenchido sozinho: ${esc(feito.join(', '))}.</span> Confira se está certo${f.cat ? '' : ' e escolha o que é'}.`);
+      toast('Boleto lido! Confira os dados.');
+    } else msgScan('Não consegui ler esta foto (ela ficou guardada na conta). Tente com o boleto inteiro na foto, reto e com boa luz — ou preencha à mão.', 'warn');
   };
 
   function prev() {
